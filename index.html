@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>魔术马戏团 · 经典街机推币机</title>
+  <link rel="stylesheet" href="style.css?v=14" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部信息栏 -->
+    <header class="hud-bar">
+      <div class="brand-badge">
+        <span class="spark">★</span>
+        <span>MAGIC CIRCUS · 欢乐马戏团推币机</span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat-pill">
+          <span class="stat-label">硬币槽</span>
+          <span class="stat-val gold" id="ui-credits">200</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">入槽赢币</span>
+          <span class="stat-val cyan" id="ui-won">0</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">侧方回收</span>
+          <span class="stat-val muted" id="ui-lost">0</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">待出币</span>
+          <span class="stat-val pink" id="ui-payout">0</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">待转 SPIN</span>
+          <span class="stat-val lime" id="ui-spins">0</span>
+        </div>
+      </div>
+      <div class="hud-actions">
+        <button class="mini-btn" id="btn-sound" title="开关音效">🔊 音效</button>
+        <button class="mini-btn" id="btn-rules" title="查看玩法规则">📖 规则</button>
+        <button class="mini-btn accent" id="btn-debug-toggle" title="打开测试面板">🛠️ 调试</button>
+      </div>
+    </header>
+
+    <!-- 机台主体 -->
+    <main class="cabinet-wrap">
+      <div class="cabinet">
+        <!-- 顶部立体跑马灯檐 -->
+        <div class="marquee-lights" id="marquee-lights"></div>
+
+        <!-- 立体机箱玻璃视窗 -->
+        <div class="canvas-stage" id="canvas-stage">
+          <canvas id="game-canvas" width="600" height="995"></canvas>
+          <div class="toast-layer" id="toast-layer"></div>
+        </div>
+
+        <!-- 底部立体街机操控台 -->
+        <footer class="control-deck">
+          <div class="deck-left">
+            <button class="arcade-btn secondary" id="btn-refill">
+              <span class="btn-title">+100 补币</span>
+              <span class="btn-sub">免费续币</span>
+            </button>
+            <button class="arcade-btn wiper-btn" id="btn-wiper">
+              <span class="btn-title" id="wiper-title">↔ 刷子摇摆</span>
+              <span class="btn-sub" id="wiper-sub">按 W 键固定</span>
+            </button>
+          </div>
+
+          <button class="arcade-btn primary" id="btn-drop">
+            <span class="btn-title">🪙 投入代币</span>
+            <span class="btn-sub">空格键 / 点击机台</span>
+          </button>
+
+          <div class="deck-right">
+            <button class="arcade-btn toggle" id="btn-auto">
+              <span class="btn-title">自动投币</span>
+              <span class="btn-sub" id="auto-status">关闭</span>
+            </button>
+            <button class="arcade-btn burst" id="btn-burst">
+              <span class="btn-title">连发 ×5</span>
+              <span class="btn-sub">快速滑落</span>
+            </button>
+          </div>
+        </footer>
+      </div>
+
+      <!-- 右侧状态 & 快速测试面板 -->
+      <aside class="side-panel" id="side-panel">
+        <div class="panel-card">
+          <h3>🎮 当前模式</h3>
+          <div class="mode-badge" id="ui-mode-badge">主游戏 · 推币抽奖</div>
+          <p class="mode-tip" id="ui-mode-tip">硬币从右上轨道滚入雨刷（可按 W 键或下方按钮随时切换刷子摇摆/固定），经全板钉阵穿过 BONUS SPIN 触发抽奖，穿过下方亮灯洞口给图案 +1 分。</p>
+        </div>
+
+        <div class="panel-card">
+          <h3>🏆 四大奖池实时状态</h3>
+          <div class="jp-grid">
+            <div class="jp-item jp1"><span>JP1 (中行魔术师)</span><strong id="side-jp1">535</strong></div>
+            <div class="jp-item jp2"><span>JP2 (上行魔术师)</span><strong id="side-jp2">1022</strong></div>
+            <div class="jp-item jp3"><span>JP3 (下行魔术师)</span><strong id="side-jp3">3270</strong></div>
+            <div class="jp-item jpall"><span>ALL (全盘奖)</span><strong id="side-jpall">3659</strong></div>
+          </div>
+        </div>
+
+        <div class="panel-card debug-card" id="debug-card">
+          <h3>🛠️ 快速测试面板</h3>
+          <p class="debug-note">一键验证连线倍率叠加、JP 大奖与双小游戏：</p>
+          <div class="debug-btns">
+            <button class="dbg-btn" data-action="spin">触发 1 次 SPIN</button>
+            <button class="dbg-btn" data-action="win-line">横线三连 (×1)</button>
+            <button class="dbg-btn" data-action="win-diag">斜线三连 (×2)</button>
+            <button class="dbg-btn" data-action="win-multi">横+斜双线独立叠加</button>
+            <button class="dbg-btn gold" data-action="jp1">触发 JP1 (中行魔术师)</button>
+            <button class="dbg-btn gold" data-action="jp2">触发 JP2 (上行魔术师)</button>
+            <button class="dbg-btn gold" data-action="jp3">触发 JP3 (下行魔术师)</button>
+            <button class="dbg-btn pink" data-action="mary">左上→右下斜线魔术师(小玛丽)</button>
+            <button class="dbg-btn cyan" data-action="stacker">右上→左下斜线魔术师(叠叠乐)</button>
+            <button class="dbg-btn" data-action="boost-pools">全部图案池 +20</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 规则说明弹窗 -->
+  <div class="modal-backdrop hidden" id="rules-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2>🎪 欢乐马戏团推币机 · 玩法规则</h2>
+        <button class="close-btn" id="btn-close-rules">✕</button>
+      </div>
+      <div class="modal-body">
+        <ul>
+          <li><strong>右上导币轨道 & 刷子控制：</strong>代币从右上角口子滑入轨道滚向中央雨刷；点击「刷子摇摆/固定」（或按 <code>W</code> 键）可随时锁定刷子角度定投瞄准！</li>
+          <li><strong>钉阵与 BONUS SPIN：</strong>雨刷下方 8 钉、板面错落钉阵、SPIN 上方 7 钉、SPIN 下方 8 钉层层分流；穿过移动的蓝盾 <code>BONUS SPIN</code> 即可触发九宫格旋转一次。</li>
+          <li><strong>八图案圆洞：</strong>最下方 8 个图案圆洞每次只亮 1 个，硬币穿过亮灯洞使该图案分数池 <code>+1</code>（上限 100），随后亮灯切换到下一个洞。</li>
+          <li><strong>九宫格连线算分：</strong>
+            <ul>
+              <li>横向 3 连：<code>该图案当前累积分数 × 1</code></li>
+              <li>斜向 3 连：<code>该图案当前累积分数 × 2</code></li>
+              <li><strong>多条连线同时命中：</strong>每条连线各自独立计算倍率，奖励直接相加！</li>
+            </ul>
+          </li>
+          <li><strong>魔术师 JP 与小游戏：</strong>魔术帽按普通图案计分，紫帽魔术师是九宫格专属图案。
+            <ul>
+              <li>中行 3 个魔术师 → <strong>JP1</strong>；上行 3 个魔术师 → <strong>JP2</strong>；下行 3 个魔术师 → <strong>JP3</strong></li>
+              <li>左上→右下斜线 3 个魔术师（不发 JP）→ <strong>小玛丽小游戏</strong>（免费跑灯，中图案拿累积分数，中 OUT 结算退出）</li>
+              <li>右上→左下斜线 3 个魔术师（不发 JP）→ <strong>叠叠乐小游戏</strong>（6 枚免费币 + 倒计时，1~6 层倍率为 <code>1/3/5/10/20/30</code>，单列叠满 6 个触达 FINISH 提前结算）</li>
+            </ul>
+          </li>
+          <li><strong>奖励吐币与真实硬币槽：</strong>中奖获得的奖励硬币同样从右上角出币口沿轨道吐出下落（<strong>奖励硬币不参与 BONUS SPIN</strong>），落入推盘并被推板从正前扇形边缘推落掉出后，会弹跳进入最下方的<strong>不锈钢硬币槽</strong>中才正式计入你的可用硬币！</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js?v=14"></script>
+</body>
+</html>
