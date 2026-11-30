@@ -14,10 +14,68 @@ export const SYMBOLS = [
 export const MAGICIAN_INDEX = SYMBOLS.length;
 export const REEL_SYMBOLS = [...SYMBOLS, { id: 'magician', name: '魔术师', weight: 10 }];
 const magicianImage = new Image();
-magicianImage.src = new URL('../assets/magician.png', import.meta.url).href;
+magicianImage.src = new URL('../assets/magician-reel.webp', import.meta.url).href;
 
-export const CABINET = { boardTop: 648, trayFloor: -78 };
+// Prepare the illuminated reel print once, including a soft lift in its darker tones.
+const magicianPrint = document.createElement('canvas');
+magicianPrint.width = 0;
+export const magicianIconReady = magicianImage.decode().then(() => {
+  magicianPrint.width = magicianImage.naturalWidth;
+  magicianPrint.height = magicianImage.naturalHeight;
+  const ctx = magicianPrint.getContext('2d');
+  ctx.drawImage(magicianImage, 0, 0);
+  const pixels = ctx.getImageData(0, 0, magicianPrint.width, magicianPrint.height);
+  const tone = Uint8ClampedArray.from({length: 256}, (_, value) => 255 * (value / 255) ** .71);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    for (let channel = i; channel < i + 3; channel++) pixels.data[channel] = tone[pixels.data[channel]];
+  }
+  ctx.putImageData(pixels, 0, 0);
+}).catch(() => { magicianPrint.width = 0; });
+
+const originalDeckDepth = 270;
+const LENGTH_SCALE = 1.15; // 游戏机整体长度与雨刷长度统一加长 15%
+const deckFront = Math.round(originalDeckDepth * 1.4 * LENGTH_SCALE);
+export const CABINET = {
+  halfWidth: 401,
+  boardTop: Math.round(648 * LENGTH_SCALE) + 28, // 773（为硬币直径 90% 厚度的上层推盘预留充足落币净空与铭牌高度）
+  deckFront,
+  glassFoot: deckFront + 56, // 491
+  intakeSensorHeight: -42,
+  outletHeight: -60,
+  outletDepth: deckFront + 64, // 499
+  trayFront: deckFront + 279,  // 714（硬币槽前后宽度在 86 基础上加宽 150% -> 215！）
+  trayHalfWidth: 252,          // 252（硬币槽左右长度在 336 基础上加长 50% -> 504！）
+  trayFloor: -176,             // 从操控台顶面(-56)向下深达 120 单位的深邃硬币槽！
+  pedestalBottom: -846,        // 下半部总高约 856，与上半舱精确达成真机 1 : 1.04 黄金比例
+  seatDepth: 360,              // 座位到机器底座前缘的水平距离
+  seatGap: 134,                // 座位碰撞半径（防止人物与凳子重叠）
+  // 机台左前方地面上的收币筐：币槽堵住出币口后，把币槽里的币收进这只筐里
+  basketHalfW: 140,
+  basketOffsetX: -255,
+  basketBackZ: 800,
+  basketFrontZ: 1130,
+  basketFloor: -840,
+  basketWall: -710,
+};
+
+// 游戏厅房间尺寸：地面、侧墙、后墙、吊顶横幅与漫游可行走范围都由这些值推导
+export const HALL = {
+  halfWidth: 3450,             // 左右侧墙半宽
+  backWallZ: -1150,            // 后墙位置（三连机背后）
+  frontWallZ: 5100,            // 前墙位置（漫游区最远端）
+  machineZ: 350,               // 三连机底座中心 z
+  ceilingY: 2720,              // 吊顶高度（相对地面）
+  // 存币机：把收币筐搬到它跟前，投币入卡
+  depositX: 2100,
+  depositZ: 1500,
+  depositReach: 470,
+};
 export const POOL_MAX = 100;
+
+// 游戏厅三连机：三台机器左右并排，每台机器正前方各配一个座位
+export const MACHINE_COUNT = 3;
+export const MACHINE_SPACING = 1000;
+export const machineX = (index) => (index - (MACHINE_COUNT - 1) / 2) * MACHINE_SPACING;
 
 // 叠叠乐 1~6 层对应倍率
 export const STACKER_MULTIPLIERS = [1, 3, 5, 10, 20, 30];
@@ -31,23 +89,37 @@ export const PAYLINES = [
   { id: 'diag-rl', indices: [2, 4, 6], type: 'diagonal',   mult: 2, miniGame: 'stacker', label: '右上→左下斜线' },
 ];
 
-// 小玛丽跑灯盘（12 格：8 种图案 + 4 个 OUT）
+// 小玛丽跑灯盘（严格按参考图三排布：7 列 × 5 行外圈共 20 格，四角为 OUT）
+// 顶行(左→右): OUT, 扇子(0), 魔术帽(1), 魔术盒(2), 水晶球(3), 水晶(4), OUT
+// 右列(上→下): 伞(5), 戒指(6), 杯子(7)
+// 底行(右→左): OUT, 扇子(0), 魔术帽(1), 魔术盒(2), 水晶球(3), 水晶(4), OUT
+// 左列(下→上): 伞(5), 戒指(6), 杯子(7)
+export const MARY_COLS = 7;
+export const MARY_ROWS = 5;
 export const MARY_RING = [
-  { type: 'symbol', idx: 0 },
-  { type: 'symbol', idx: 1 },
-  { type: 'out' },
-  { type: 'symbol', idx: 2 },
-  { type: 'symbol', idx: 3 },
-  { type: 'out' },
-  { type: 'symbol', idx: 4 },
-  { type: 'symbol', idx: 5 },
-  { type: 'out' },
-  { type: 'symbol', idx: 6 },
-  { type: 'symbol', idx: 7 },
-  { type: 'out' },
+  { col: 0, row: 0, type: 'out' },
+  { col: 1, row: 0, type: 'symbol', idx: 0 }, // 扇子
+  { col: 2, row: 0, type: 'symbol', idx: 1 }, // 魔术帽
+  { col: 3, row: 0, type: 'symbol', idx: 2 }, // 魔术盒
+  { col: 4, row: 0, type: 'symbol', idx: 3 }, // 水晶球
+  { col: 5, row: 0, type: 'symbol', idx: 4 }, // 水晶
+  { col: 6, row: 0, type: 'out' },
+  { col: 6, row: 1, type: 'symbol', idx: 5 }, // 伞
+  { col: 6, row: 2, type: 'symbol', idx: 6 }, // 戒指
+  { col: 6, row: 3, type: 'symbol', idx: 7 }, // 杯子
+  { col: 6, row: 4, type: 'out' },
+  { col: 5, row: 4, type: 'symbol', idx: 0 }, // 扇子
+  { col: 4, row: 4, type: 'symbol', idx: 1 }, // 魔术帽
+  { col: 3, row: 4, type: 'symbol', idx: 2 }, // 魔术盒
+  { col: 2, row: 4, type: 'symbol', idx: 3 }, // 水晶球
+  { col: 1, row: 4, type: 'symbol', idx: 4 }, // 水晶
+  { col: 0, row: 4, type: 'out' },
+  { col: 0, row: 3, type: 'symbol', idx: 5 }, // 伞
+  { col: 0, row: 2, type: 'symbol', idx: 6 }, // 戒指
+  { col: 0, row: 1, type: 'symbol', idx: 7 }, // 杯子
 ];
 
-// 竖直钉板坐标：原点在板面左上，单位与三维机柜一致。
+// 竖直钉板坐标：原点在板面左上，整体纵向长度与雨刷长度同步加长 15%
 export const LAYOUT = {
   W: 600,
 
@@ -58,78 +130,68 @@ export const LAYOUT = {
   // 右上角出币口 + 左右对称漏斗斜轨 → 中央开口下方双摆臂雨刷
   COIN_EXIT_X: 530,
   LEFT_RAMP_OUT_X: 66,
-  LEFT_RAMP_OUT_Y: 18,
+  LEFT_RAMP_OUT_Y: 20,
   LEFT_RAMP_IN_X: 256,
-  LEFT_RAMP_IN_Y: 60,
+  LEFT_RAMP_IN_Y: 69,
   RIGHT_RAMP_OUT_X: 534,
-  RIGHT_RAMP_OUT_Y: 36,
+  RIGHT_RAMP_OUT_Y: 41,
   RIGHT_RAMP_IN_X: 344,
-  RIGHT_RAMP_IN_Y: 60,
+  RIGHT_RAMP_IN_Y: 69,
 
-  // 轨道正下方的双摆臂雨刷（间距 76px，居中于画布 X=300）
-  WIPER_LEFT_PIVOT_X: 262,
-  WIPER_RIGHT_PIVOT_X: 338,
-  WIPER_PIVOT_Y: 66,
-  WIPER_LEN: 42, // 刷子末端约在 y = 108
+  // 轨道正下方的双摆臂雨刷（长度加长 15%：42 -> 48.3）
+  WIPER_PIVOT_Y: 76,
+  WIPER_LEN: 48.3,
 
   // 雨刷下面一排 8 个钉子
-  TOP_8_PEGS_Y: 150,
+  TOP_8_PEGS_Y: 173,
 
   // 中央屏幕区（内部完全无钉子！）
   SCREEN_X: 108,
-  SCREEN_Y: 170,
+  SCREEN_Y: 198,
   SCREEN_W: 384,
-  SCREEN_H: 282,
+  SCREEN_H: 316,
 
   // SPIN 上方一排 7 个钉子 Y
-  ABOVE_SPIN_7_PEGS_Y: 466,
+  ABOVE_SPIN_7_PEGS_Y: 536,
 
   // 横向移动的 BONUS-SPIN（外观保持经典蓝紫发光盾牌，内部物理逻辑为过币洞）
-  SPIN_Y: 496,
+  SPIN_Y: 570,
   SPIN_W: 88,
-  SPIN_H: 34,
+  SPIN_H: 49,
 
   // 最后一排 8 个钉子 Y（精准对准下方每个图案的正上方中间）
-  BELOW_SPIN_8_PEGS_Y: 528,
+  BELOW_SPIN_8_PEGS_Y: 607,
 
-  // 最下方一排 8 个圆形图案灯洞
-  HOLE_Y: 550,
-  HOLE_H: 46,
+  // 最下方一排 8 个图案框灯洞
+  HOLE_Y: 632,
+  HOLE_H: 54,
 };
 
-// 每列图案中心也是末排钉心。硬币和 SPIN 净开口共用同一尺度。
+// 每列图案中心也是末排钉心。硬币尺寸调小 10%，能动的推盘厚度约为硬币直径的 90%！
 const lanePitch = (LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT) / SYMBOLS.length;
-export const BOARD_COIN_RADIUS = lanePitch * 0.8 / 2;
-export const SPIN_OPENING_RADIUS = lanePitch * 0.55;
+export const BOARD_COIN_RADIUS = (lanePitch * 0.8 / 2) * 0.9;
+export const COIN_THICKNESS = 4.5;
+export const PUSHER_THICKNESS = BOARD_COIN_RADIUS * 2 * 0.9;
+export const SPIN_OPENING_RADIUS = LAYOUT.SPIN_W / 2 + BOARD_COIN_RADIUS * 0.25;
+export const WIPER_ARM_WIDTH = 7;
+export const WIPER_PIVOT_OFFSET = BOARD_COIN_RADIUS * 2 + WIPER_ARM_WIDTH / 2;
+export const WIPER_RADIUS = (WIPER_ARM_WIDTH + 1.5) / 2;
+export const WIPER_HUB_RADIUS = 7.8;
+export const RAIL_RADIUS = 3.2;
+export const GUIDE_RAILS = [
+  [LAYOUT.LEFT_RAMP_OUT_X, LAYOUT.LEFT_RAMP_OUT_Y, LAYOUT.LEFT_RAMP_IN_X, LAYOUT.LEFT_RAMP_IN_Y],
+  [LAYOUT.RIGHT_RAMP_OUT_X, LAYOUT.RIGHT_RAMP_OUT_Y, LAYOUT.RIGHT_RAMP_IN_X, LAYOUT.RIGHT_RAMP_IN_Y],
+];
+
 
 /**
  * 1:1 还原参考图一的 8 种立体高光图案绘制
  */
 export function drawSymbolIcon(ctx, symIdx, cx, cy, size) {
   if (symIdx === MAGICIAN_INDEX) {
-    if (magicianImage.complete && magicianImage.naturalWidth) {
-      ctx.save();
-      const scale = size / 94;
-      ctx.translate(cx, cy);
-      ctx.scale(scale, scale);
-      ctx.translate(-61, -55);
-      // 沿参考照片中礼帽和脸的外沿裁切，透出滚轮本身的底色。
-      ctx.beginPath();
-      ctx.moveTo(16, 48);
-      ctx.quadraticCurveTo(19, 44, 34, 45);
-      ctx.lineTo(31, 26);
-      ctx.quadraticCurveTo(42, 14, 76, 15);
-      ctx.quadraticCurveTo(84, 14, 83, 24);
-      ctx.lineTo(83, 46);
-      ctx.quadraticCurveTo(108, 46, 101, 55);
-      ctx.lineTo(86, 59);
-      ctx.bezierCurveTo(88, 95, 34, 105, 32, 63);
-      ctx.lineTo(33, 59);
-      ctx.quadraticCurveTo(17, 58, 16, 48);
-      ctx.closePath();
-      ctx.clip();
-      ctx.drawImage(magicianImage, 0, 0);
-      ctx.restore();
+    if (magicianPrint.width) {
+      const h = size * magicianPrint.height / magicianPrint.width;
+      ctx.drawImage(magicianPrint, cx - size/2, cy - h/2, size, h);
     }
     return;
   }
@@ -539,54 +601,150 @@ export function drawSymbolIcon(ctx, symIdx, cx, cy, size) {
     }
 
     case 'cup': {
-      // 参考图一：蓝、黄、绿三只斜纹魔术杯 + 绿杯下方红色魔术小球
-      const drawCup = (x, y, rot, c1, c2, stripeCol) => {
+      // 参考图二：左蓝、后黄、右绿三只竖立条纹魔术杯（干净清晰深色外轮廓）
+      const drawCup = (x, y, scale, c1, c2, stripeCol) => {
         ctx.save();
         ctx.translate(x, y);
-        ctx.rotate(rot);
-        const w = r * 0.66;
-        const h = r * 0.78;
+        const w = r * 0.62 * scale;
+        const h = r * 0.84 * scale;
         ctx.beginPath();
         ctx.moveTo(-w * 0.36, -h * 0.48);
         ctx.lineTo(w * 0.36, -h * 0.48);
-        ctx.lineTo(w * 0.5, h * 0.48);
-        ctx.quadraticCurveTo(0, h * 0.58, -w * 0.5, h * 0.48);
+        ctx.lineTo(w * 0.5, h * 0.46);
+        ctx.quadraticCurveTo(0, h * 0.58, -w * 0.5, h * 0.46);
         ctx.closePath();
         const g = ctx.createLinearGradient(-w * 0.5, 0, w * 0.5, 0);
         g.addColorStop(0, c1);
+        g.addColorStop(0.45, '#ffffff66');
+        g.addColorStop(0.55, c1);
         g.addColorStop(1, c2);
         ctx.fillStyle = g;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-        ctx.lineWidth = Math.max(1, size * 0.025);
+        ctx.strokeStyle = '#14181f';
+        ctx.lineWidth = Math.max(1.3, size * 0.036);
+        ctx.stroke();
+
+        // 杯顶椭圆亮面
+        ctx.fillStyle = c1;
+        ctx.beginPath();
+        ctx.ellipse(0, -h * 0.48, w * 0.36, h * 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
 
         // 斜条纹装饰
         ctx.strokeStyle = stripeCol;
         ctx.lineWidth = Math.max(1, size * 0.024);
         ctx.beginPath();
-        ctx.moveTo(-w * 0.24, -h * 0.2);
-        ctx.lineTo(w * 0.12, h * 0.36);
-        ctx.moveTo(w * 0.02, -h * 0.32);
-        ctx.lineTo(w * 0.34, h * 0.22);
+        ctx.moveTo(-w * 0.24, -h * 0.22);
+        ctx.lineTo(w * 0.1, h * 0.36);
+        ctx.moveTo(w * 0.02, -h * 0.34);
+        ctx.lineTo(w * 0.32, h * 0.22);
         ctx.stroke();
         ctx.restore();
       };
 
       // 后方黄杯
-      drawCup(-r * 0.02, -r * 0.18, 0.02, '#fef08a', '#eab308', 'rgba(255,255,255,0.5)');
+      drawCup(r * 0.06, -r * 0.16, 0.92, '#fde047', '#ca8a04', 'rgba(255,255,255,0.45)');
       ctx.shadowColor = 'transparent';
       // 左侧天蓝杯
-      drawCup(-r * 0.42, r * 0.14, 0.08, '#7dd3fc', '#0284c7', 'rgba(255,255,255,0.45)');
-      // 右侧翠绿倾倒杯 + 底部小红球
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.arc(r * 0.14, r * 0.64, r * 0.15, 0, Math.PI * 2);
-      ctx.fill();
-      drawCup(r * 0.36, r * 0.18, 0.34, '#86efac', '#16a34a', 'rgba(255,255,255,0.45)');
+      drawCup(-r * 0.42, r * 0.12, 1.0, '#38bdf8', '#0284c7', 'rgba(255,255,255,0.42)');
+      // 右侧翠绿杯
+      drawCup(r * 0.4, r * 0.2, 1.04, '#4ade80', '#15803d', 'rgba(255,255,255,0.42)');
       break;
     }
   }
+
+  ctx.restore();
+}
+
+/**
+ * 构造参考图二同款「四角圆弧内凹切口」古典门票路径（Scalloped / Notched-Corner Ticket）
+ */
+export function traceNotchedTicketPath(ctx, x, y, w, h, notchR) {
+  const r = Math.min(notchR, w * 0.26, h * 0.26);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arc(x + w, y, r, Math.PI, Math.PI * 0.5, true);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arc(x + w, y + h, r, -Math.PI * 0.5, Math.PI, true);
+  ctx.lineTo(x + r, y + h);
+  ctx.arc(x, y + h, r, 0, -Math.PI * 0.5, true);
+  ctx.lineTo(x, y + r);
+  ctx.arc(x, y, r, Math.PI * 0.5, 0, true);
+  ctx.closePath();
+}
+
+/**
+ * 1:1 还原参考图二的图案外轮廓样式：
+ * 四角圆弧内凹切口亮金宽边框 + 棕色凹线 + 一整圈金黄色圆珠点阵内边 + 琥珀棕(或发光)内底
+ */
+export function drawNotchedTicketPlaque(ctx, x, y, w, h, opts = {}) {
+  const {
+    lit = false,
+    flash = 0,
+    allActive = false,
+    notchR = Math.min(w, h) * 0.16,
+  } = opts;
+
+  ctx.save();
+
+  // 1. 亮灯时的外发光光晕
+  if (lit) {
+    ctx.shadowColor = allActive ? '#4ade80' : '#fde047';
+    ctx.shadowBlur = 10 + flash * 8;
+  }
+
+  // 2. 最外层亮黄金立体宽边框（四角圆弧内凹切口）
+  const outerG = ctx.createLinearGradient(x, y, x, y + h);
+  outerG.addColorStop(0, '#fef08a');
+  outerG.addColorStop(0.35, '#facc15');
+  outerG.addColorStop(0.75, '#eab308');
+  outerG.addColorStop(1, '#a16207');
+  traceNotchedTicketPath(ctx, x, y, w, h, notchR);
+  ctx.fillStyle = outerG;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = '#713f12';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // 3. 内缩一层暖棕琥珀底心（亮灯时切换为璀璨高亮金/冰蓝背光底）
+  const pad = Math.max(3.2, Math.min(w, h) * 0.085);
+  const ix = x + pad;
+  const iy = y + pad;
+  const iw = w - pad * 2;
+  const ih = h - pad * 2;
+  const inR = Math.max(2, notchR * 0.85);
+
+  const innerG = ctx.createLinearGradient(ix, iy, ix, iy + ih);
+  if (lit) {
+    innerG.addColorStop(0, '#fffbeb');
+    innerG.addColorStop(0.45, flash > 0.1 ? '#fef08a' : (allActive ? '#bbf7d0' : '#bae6fd'));
+    innerG.addColorStop(1, allActive ? '#16a34a' : '#0284c7');
+  } else {
+    innerG.addColorStop(0, '#b46914');
+    innerG.addColorStop(0.5, '#9a540e');
+    innerG.addColorStop(1, '#783c08');
+  }
+  traceNotchedTicketPath(ctx, ix, iy, iw, ih, inR);
+  ctx.fillStyle = innerG;
+  ctx.fill();
+
+  ctx.strokeStyle = '#5c2d06';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // 4. 图二标志性细节：沿着内凹切角边框内侧排列一整圈金黄色小圆珠点阵！
+  ctx.save();
+  ctx.strokeStyle = lit ? '#fef9c3' : '#fde047';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([0.6, 3.3]);
+  traceNotchedTicketPath(ctx, ix + 1.6, iy + 1.6, iw - 3.2, ih - 3.2, Math.max(1.5, inR - 1));
+  ctx.stroke();
+  ctx.restore();
 
   ctx.restore();
 }

@@ -1,76 +1,87 @@
-import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX } from './config.js';
-import { MachineView } from './scene.js';
-import { audio } from './audio.js';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js';
-import { CenterScreen } from './screen.js';
+import { ArcadeHall } from './hall.js?v=3d17';
+import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, CABINET } from './config.js?v=3d17';
+import { MachineView } from './scene.js?v=3d17';
+import { audio } from './audio.js?v=3d17';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=3d17';
+import { CenterScreen } from './screen.js?v=3d17';
 
-class CoinPusherGame {
-  constructor() {
-    this.canvas = document.getElementById('game-canvas');
-    this.accumulator = 0;
+// JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）
+const JP_KEYS = ['JP1', 'JP2', 'JP3', 'ALL'];
+const JP_BASE = { JP1: 500, JP2: 1000, JP3: 3000, ALL: 3500 };
 
-    // 玩家与奖池初始状态（贴合参考图三数值风格）
-    this.credits = 200;
+/**
+ * 一台独立的推币机：独立的币槽/推盘/钉板/大屏/奖池/统计。三连机共三台。
+ */
+class MachineUnit {
+  constructor(game, index) {
+    this.game = game;
+    this.index = index;
+    this.x = machineX(index);
+
+    this.totalInserted = 0;
     this.totalCollected = 0;
+    this.totalRewarded = 0;
     this.totalSideLost = 0;
     this.spinQueue = 0;
     this.pools = SYMBOLS.map(s => s.initPool);
-    this.jackpots = {
-      JP1: 535,
-      JP2: 1022,
-      JP3: 3270,
-      ALL: 3659,
-    };
-
-    this.autoDrop = false;
-    this.autoTimer = 0;
-    this.burstQueue = 0;
-    this.burstTimer = 0;
-    this.lastTime = performance.now();
+    this.jackpots = { JP1: 535, JP2: 1022, JP3: 3270, ALL: 3659 };
+    this.bgTick = 0;
 
     this.effects = new EffectsLayer();
 
     this.pusher = new PusherPhysics({
       onCoinCollected: (n) => {
-        this.credits += n;
         this.totalCollected += n;
       },
       onCoinLostSide: (n) => {
         this.totalSideLost += n;
       },
+      onOutletJam: (jam) => {
+        this.toast(jam
+          ? '⛔ 出币口被币堆堵住了！把币收进收币筐腾出空间'
+          : '✅ 币堆已降下，出币口恢复出币');
+        this.syncJamPanel();
+      },
     });
 
     this.screen = new CenterScreen({
       onAwardPrize: (amount, title) => {
-        // 中奖奖励硬币统一进入右上角出币口轨道队列吐出（且不参与 SPIN）
+        // 中奖奖励硬币统一进入右上角出币口轨道队列吐出（且不参与 SPIN），并计入后台总奖励数
+        this.totalRewarded += Math.round(amount);
         this.board.queuePayout(amount);
-        this.showToast(`🎉 ${title}！+${amount} 奖励币正从右上轨道吐出`);
+        this.toast(`🎉 ${title}！+${amount} 奖励币正从右上轨道吐出`);
       },
       onResetJackpot: (jpKey) => {
-        const base = { JP1: 500, JP2: 1000, JP3: 3000, ALL: 3500 };
-        this.jackpots[jpKey] = base[jpKey] || 500;
+        this.jackpots[jpKey] = JP_BASE[jpKey] || 500;
       },
       onModeChange: (mode) => {
         this.board.allHolesActive = (mode === 'stacker');
-        this.updateModeUI(mode);
+        if (this.isActive) game.updateModeUI(mode);
       },
-      onToast: (msg) => this.showToast(msg),
+      onToast: (msg) => this.toast(msg),
     });
 
     this.board = new BoardPhysics(this.effects, {
       onBonusSpin: () => {
         this.spinQueue++;
       },
-      onEnterHole: (holeIdx, isLit, coin, hx, hy) => {
+      onEnterHole: (holeIdx, isLit, coin, hx, hy, isOutTriggered = false, duringReward = false) => {
         // 穿过下方图案通道后，从哪落下去就精准垂直落到下方推盘完全对应的横坐标位置！
-        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold');
+        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx);
 
         if (this.screen.mode === 'stacker' && coin.isFreeStacker) {
           this.effects.burst(hx, hy, '#38f2ff', 14);
-          this.effects.floatText(hx, hy - 14, `${SYMBOLS[holeIdx].name}+1`, '#67e8f9', 14);
+          this.effects.floatText(hx, hy - 14, `${SYMBOLS[holeIdx].name} 叠+1层`, '#67e8f9', 14);
           this.screen.onStackerHoleLand(holeIdx, this.pools);
-        } else if (isLit) {
-          if (this.pools[holeIdx] < POOL_MAX) {
+        } else if (!duringReward && !coin.isRewardCoin && isLit) {
+          if (isOutTriggered) {
+            // 该图案已亮满 30 次并在第 31 次进入右侧 OUT 框，硬币通过后直接被 OUT 清零！
+            this.pools[holeIdx] = 0;
+            this.effects.burst(hx, hy, '#f43f5e', 18);
+            this.effects.floatText(hx, hy - 14, `${SYMBOLS[holeIdx].name} OUT清零!`, '#fb7185', 15);
+            this.toast(`⚠️ 命中 OUT 预警图案「${SYMBOLS[holeIdx].name}」，累积分数已清零！`);
+            audio.playMaryOut();
+          } else if (this.pools[holeIdx] < POOL_MAX) {
             this.pools[holeIdx] = Math.min(POOL_MAX, this.pools[holeIdx] + 1);
             this.effects.burst(hx, hy, '#fde047', 10);
             this.effects.floatText(hx, hy - 12, `${SYMBOLS[holeIdx].name}+1`, '#fef08a', 14);
@@ -81,22 +92,148 @@ class CoinPusherGame {
         }
       },
     });
+  }
+
+  get isActive() {
+    return this.game.active === this && this.game.hall?.playing;
+  }
+
+  toast(text) {
+    if (this.isActive) this.game.showToast(text);
+  }
+
+  get rewardActive() {
+    return this.board.isRewardPayoutBusy() || this.screen.isInRewardSequence || this.screen.mode !== 'slot';
+  }
+
+  /** 每投一个币：随机给一个 JP 位累计 0.5 ± 0.2（不对外显示小数，满 1 才显示） */
+  accrueJackpot() {
+    const key = JP_KEYS[Math.floor(Math.random() * JP_KEYS.length)];
+    this.jackpots[key] += 0.5 + (Math.random() * 2 - 1) * 0.2;
+  }
+
+  update(dt) {
+    // 判断当前是否处于奖励流程（连线展示、横幅吐币、钉板奖励币下落或小游戏局 -> 奖励期间图案不 +1，且 BONUS SPIN 停靠最右边！）
+    const rewardActive = this.rewardActive;
+    this.board.update(dt, rewardActive);
+    // 奖励币从右上角出币口出来时立即扣除（直接绑定 payoutQueue）
+    this.screen.update(dt, this.pools, this.jackpots, this.board.payoutQueue);
+
+    // startSpin 同时检查未中奖停留、中奖展示、吐币和小游戏状态。
+    if (this.spinQueue > 0 && !rewardActive && this.screen.startSpin()) {
+      this.spinQueue--;
+    }
+
+    this.pusher.update(dt);
+    this.effects.update(dt);
+  }
+}
+
+class CoinPusherGame {
+  constructor() {
+    this.canvas = document.getElementById('game-canvas');
+    this.accumulator = 0;
+
+    this.autoDrop = false;
+    this.autoTimer = 0;
+    this.burstQueue = 0;
+    this.burstTimer = 0;
+    this.collecting = false;
+    this.collectTimer = 0;
+    this.lastTime = performance.now();
+
+    // 三连机：三台机器各自独立运行，当前入座的那一台为 active
+    this.units = Array.from({ length: MACHINE_COUNT }, (_, i) => new MachineUnit(this, i));
+    this.active = this.units[Math.floor(MACHINE_COUNT / 2)];
 
     this.view = new MachineView(this.canvas, this);
+    this.hall = new ArcadeHall(this);
     this.bindUI();
     this.updateModeUI('slot');
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  /** 入座后切换到对应机台：HUD、模式提示、雨刷按钮、3D 视图都跟随该机台 */
+  setActiveUnit(index) {
+    this.active = this.units[index];
+    this.autoDrop = false;
+    this.autoTimer = 0;
+    this.burstQueue = 0;
+    document.getElementById('btn-auto').classList.remove('active');
+    document.getElementById('auto-status').textContent = '关闭';
+    this.updateModeUI(this.screen.mode);
+    this.syncWiperButton();
+    this.syncJamPanel();
+    this.view.setActiveUnit(index);
+  }
+
+  syncWiperButton() {
+    const locked = this.board.wiperLocked;
+    document.getElementById('btn-wiper').classList.toggle('locked', locked);
+    document.getElementById('wiper-title').textContent = locked ? '🔒 刷子固定' : '↔ 刷子摇摆';
+    document.getElementById('wiper-sub').textContent = locked ? '按 W 恢复摇摆' : '按 W 键固定';
+  }
+
+  /** 币槽里的实体币数 === 玩家真实可用币数 */
+  get credits() {
+    return this.active.pusher.trayCount;
+  }
+
   toggleWiper() {
     const locked = this.board.toggleWiperLock();
-    const btn = document.getElementById('btn-wiper');
-    const title = document.getElementById('wiper-title');
-    const sub = document.getElementById('wiper-sub');
-    btn.classList.toggle('locked', locked);
-    title.textContent = locked ? '🔒 刷子固定' : '↔ 刷子摇摆';
-    sub.textContent = locked ? '按 W 恢复摇摆' : '按 W 键固定';
+    this.syncWiperButton();
     this.showToast(locked ? '🔒 雨刷已固定在当前角度' : '↔ 雨刷已恢复左右摇摆');
+  }
+
+  /**
+   * 出币口堵塞时右下角的收币提示：显示币槽堆积高度，并提供「收币进筐」。
+   * 收币过程中只要币堆降到出币口以下，机器立刻恢复出币（物理层每帧自行判断）。
+   */
+  syncJamPanel() {
+    const panel = document.getElementById('jam-panel');
+    if (!panel) return;
+    const p = this.pusher;
+    const jammed = p.outletJammed;
+    panel.hidden = !jammed;
+    if (!jammed) {
+      this.collecting = false;
+      this.collectTimer = 0;
+      return;
+    }
+    const limit = (CABINET.outletHeight - CABINET.trayFloor) - p.H * 2.5;
+    const pile = p.outletPileHeight();
+    const fill = document.getElementById('jam-meter-fill');
+    if (fill) fill.style.width = `${Math.min(100, (pile / Math.max(1, limit)) * 100).toFixed(1)}%`;
+    const progress = document.getElementById('collect-progress');
+    if (progress) progress.textContent = `${p.trayCount} 枚在槽 · 筐 ${p.basketCoins.length}`;
+    const btn = document.getElementById('btn-collect');
+    if (btn) btn.classList.toggle('collecting', this.collecting);
+  }
+
+  /** 开始/停止自动收币：每 0.06 秒把币槽顶上的币捡进筐 */
+  toggleCollect() {
+    this.collecting = !this.collecting;
+    this.collectTimer = 0;
+    this.showToast(this.collecting ? '🧺 正在把币槽里的币收进收币筐…' : '🧺 已停止收币');
+    this.syncJamPanel();
+  }
+
+  updateCollect(dt) {
+    if (!this.collecting) return;
+    const p = this.pusher;
+    this.collectTimer += dt;
+    const step = 0.06;
+    while (this.collectTimer >= step) {
+      this.collectTimer -= step;
+      const free = p.basketCapacity() - p.basketCoins.length;
+      if (free <= 0 || !p.trayCoins.length) {
+        this.collecting = false;
+        this.showToast(free <= 0 ? '🧺 收币筐已装满，请先到存币机存币' : '🧺 币槽里的币已全部收进筐中');
+        break;
+      }
+      p.collectTrayToBasket(3);
+      audio.playCoinCollected();
+    }
   }
 
   bindUI() {
@@ -114,6 +251,7 @@ class CoinPusherGame {
 
     btnDrop.addEventListener('click', () => this.tryDropCoin());
     btnWiper.addEventListener('click', () => this.toggleWiper());
+    document.getElementById('btn-collect')?.addEventListener('click', () => this.toggleCollect());
 
     btnAuto.addEventListener('click', () => {
       this.autoDrop = !this.autoDrop;
@@ -126,8 +264,12 @@ class CoinPusherGame {
     });
 
     btnRefill.addEventListener('click', () => {
-      this.credits += 100;
-      this.pusher.seedInitialTrayCoins(35);
+      if (this.pusher.trayCount > 1500) {
+        this.showToast('币槽已经堆满了，没法再补币');
+        return;
+      }
+      // 币槽是真实实体币：补 100 枚就是真的往币槽里再堆 100 枚
+      this.pusher.seedInitialTrayCoins(100);
       this.showToast('🪙 已向硬币槽补充 100 枚代币！');
       audio.playWin();
     });
@@ -147,7 +289,19 @@ class CoinPusherGame {
       debugCard.classList.toggle('collapsed');
     });
 
+    const btnResetStats = document.getElementById('btn-reset-stats');
+    if (btnResetStats) {
+      btnResetStats.addEventListener('click', () => {
+        this.totalInserted = 0;
+        this.totalCollected = 0;
+        this.totalRewarded = 0;
+        this.totalSideLost = 0;
+        this.showToast('📊 后台运营统计已清零');
+      });
+    }
+
     window.addEventListener('keydown', (e) => {
+      if (!this.hall.playing || document.getElementById('plate-dialog').open) return;
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
         this.tryDropCoin();
@@ -171,6 +325,17 @@ class CoinPusherGame {
       }
       this.showToast('✨ 全部 8 个图案池 +20（上限100）');
       audio.playHoleScore();
+      return;
+    }
+
+    if (act === 'out-warn') {
+      // 挑选当前分数最高的一个图案直接模拟其已亮满 30 次并进入第 31 次亮灯预警（放入屏幕右侧 OUT 框）
+      let bestIdx = 0;
+      for (let i = 1; i < 8; i++) {
+        if (this.pools[i] > this.pools[bestIdx]) bestIdx = i;
+      }
+      this.board.triggerDebugOutWarning(bestIdx);
+      this.showToast(`⚠️ 「${SYMBOLS[bestIdx].name}」已亮满30次进入右侧 OUT 框！若硬币穿过该亮灯图案将被清零`);
       return;
     }
 
@@ -216,6 +381,7 @@ class CoinPusherGame {
   }
 
   tryDropCoin() {
+    if (!this.hall.playing) return;
     if (this.screen.mode === 'stacker') {
       if (this.screen.consumeStackerCoin()) {
         this.board.spawnCoin('stacker');
@@ -223,7 +389,7 @@ class CoinPusherGame {
       return;
     }
 
-    if (this.credits <= 0) {
+    if (this.pusher.trayCount <= 0) {
       this.showToast('硬币槽已空！点击左下角「+100 补币」补充硬币槽');
       this.autoDrop = false;
       document.getElementById('btn-auto').classList.remove('active');
@@ -231,12 +397,10 @@ class CoinPusherGame {
       return;
     }
 
-    this.credits--;
+    // 从币槽币堆顶取走一枚实体币投入；每投一个币随机给一个 JP 位累计 0.5±0.2（不显示小数）
     this.pusher.takeCoinFromTray();
-    this.jackpots.JP1 += 0.25;
-    this.jackpots.JP2 += 0.35;
-    this.jackpots.JP3 += 0.5;
-    this.jackpots.ALL += 0.65;
+    this.totalInserted++;
+    this.active.accrueJackpot();
 
     this.board.spawnCoin('normal');
   }
@@ -250,7 +414,7 @@ class CoinPusherGame {
     badge.className = 'mode-badge';
     if (mode === 'slot') {
       badge.textContent = '主游戏 · 推币抽奖';
-      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键随时切换摇摆/固定），撞钉弹跳穿过 BONUS SPIN 触发抽奖；下方一次亮 1 个洞，穿过亮灯洞 +1 分并切换下一个亮灯。';
+      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；单个图案每亮满 30 次后下次亮起进入右侧 OUT 框，若硬币通过该亮灯图案则清零！';
       dropBtnTitle.textContent = '🪙 投入代币';
     } else if (mode === 'mary') {
       badge.classList.add('mary');
@@ -282,49 +446,79 @@ class CoinPusherGame {
     if (lostEl) lostEl.textContent = this.totalSideLost;
     document.getElementById('ui-payout').textContent = this.board.payoutQueue;
     document.getElementById('ui-spins').textContent = this.spinQueue;
+    const jamEl = document.getElementById('ui-jam');
+    if (jamEl) {
+      // 机内已出币但还没能掉进币槽的币（出币口被币堆堵住时会在这里排队）
+      jamEl.textContent = this.pusher.dispenserQueue;
+      jamEl.classList.toggle('pink', this.pusher.outletJammed);
+      jamEl.classList.toggle('muted', !this.pusher.outletJammed);
+    }
 
     document.getElementById('side-jp1').textContent = Math.floor(this.jackpots.JP1);
     document.getElementById('side-jp2').textContent = Math.floor(this.jackpots.JP2);
     document.getElementById('side-jp3').textContent = Math.floor(this.jackpots.JP3);
     document.getElementById('side-jpall').textContent = Math.floor(this.jackpots.ALL);
+
+    // 出币口堵塞时右下角收币提示：高度条、槽内/筐内币数实时刷新
+    if (this.pusher.outletJammed) this.syncJamPanel();
+
+    // 更新后台运营统计指标（投币数、出币数、奖励数、侧方回收数、总的回报率）
+    const insEl = document.getElementById('stat-inserted');
+    if (insEl) {
+      insEl.textContent = this.totalInserted;
+      document.getElementById('stat-collected').textContent = this.totalCollected;
+      document.getElementById('stat-rewarded').textContent = this.totalRewarded;
+      document.getElementById('stat-sidelost').textContent = this.totalSideLost;
+      const awardRateEl = document.getElementById('stat-award-rate');
+      if (awardRateEl) {
+        awardRateEl.textContent = this.totalInserted > 0
+          ? ((this.totalRewarded / this.totalInserted) * 100).toFixed(1) + '%'
+          : '0.0%';
+      }
+      const rtp = this.totalInserted > 0
+        ? ((this.totalCollected / this.totalInserted) * 100).toFixed(1) + '%'
+        : '0.0%';
+      document.getElementById('stat-rtp').textContent = rtp;
+    }
   }
 
   update(dt) {
-    if (this.burstQueue > 0) {
-      this.burstTimer += dt;
-      if (this.burstTimer >= 0.16) {
-        this.burstTimer = 0;
-        this.burstQueue--;
-        this.tryDropCoin();
+    this.hall.update(dt);
+    const playing = this.hall.playing;
+    if (playing) {
+      this.updateCollect(dt);
+      if (this.burstQueue > 0) {
+        this.burstTimer += dt;
+        if (this.burstTimer >= 0.16) {
+          this.burstTimer = 0;
+          this.burstQueue--;
+          this.tryDropCoin();
+        }
+      }
+
+      if (this.autoDrop) {
+        this.autoTimer += dt;
+        const interval = this.screen.mode === 'stacker' ? 0.55 : 0.42;
+        if (this.autoTimer >= interval) {
+          this.autoTimer = 0;
+          this.tryDropCoin();
+        }
       }
     }
 
-    if (this.autoDrop) {
-      this.autoTimer += dt;
-      const interval = this.screen.mode === 'stacker' ? 0.55 : 0.42;
-      if (this.autoTimer >= interval) {
-        this.autoTimer = 0;
-        this.tryDropCoin();
+    // 三台机器各自独立运行：当前入座的机器全速，其余机器在后台隔帧运行并静音
+    for (const unit of this.units) {
+      const isActive = playing && unit === this.active;
+      if (isActive) {
+        unit.update(dt);
+        continue;
       }
+      unit.bgTick = (unit.bgTick + 1) % 2;
+      if (unit.bgTick) continue;
+      audio.quiet = true;
+      unit.update(dt * 2);
+      audio.quiet = false;
     }
-
-    // 判断当前是否处于奖励流程（连线展示、横幅吐币或小游戏奖励局 -> BONUS SPIN 自动停靠最右边！）
-    const rewardActive =
-      this.board.payoutQueue > 0 ||
-      this.screen.isInRewardSequence;
-
-    this.board.update(dt, rewardActive);
-    // 奖励币从右上角出币口出来时立即扣除（直接绑定 payoutQueue）
-    const ejectLeft = this.board.payoutQueue;
-    this.screen.update(dt, this.pools, this.jackpots, ejectLeft);
-
-    // startSpin 同时检查未中奖停留、中奖展示、吐币和小游戏状态。
-    if (this.spinQueue > 0 && ejectLeft === 0 && this.screen.startSpin()) {
-      this.spinQueue--;
-    }
-
-    this.pusher.update(dt);
-    this.effects.update(dt);
   }
 
   loop(now) {
@@ -336,10 +530,19 @@ class CoinPusherGame {
       this.update(step);
       this.accumulator -= step;
     }
-    this.updateHUD();
+    if (this.hall.playing) this.updateHUD();
     this.view.render();
     requestAnimationFrame((t) => this.loop(t));
   }
+}
+
+// 当前入座机台的状态以属性形式透传，原有 UI / 调试按钮代码无需关心是哪一台
+for (const key of ['totalInserted', 'totalCollected', 'totalRewarded', 'totalSideLost', 'spinQueue',
+  'pools', 'jackpots', 'effects', 'pusher', 'screen', 'board']) {
+  Object.defineProperty(CoinPusherGame.prototype, key, {
+    get() { return this.active[key]; },
+    set(value) { this.active[key] = value; },
+  });
 }
 
 window.addEventListener('DOMContentLoaded', () => {

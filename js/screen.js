@@ -4,11 +4,14 @@ import {
   MAGICIAN_INDEX,
   REEL_SYMBOLS,
   PAYLINES,
+  MARY_COLS,
+  MARY_ROWS,
   MARY_RING,
   STACKER_MULTIPLIERS,
   drawSymbolIcon,
-} from './config.js';
-import { audio } from './audio.js';
+  drawNotchedTicketPlaque,
+} from './config.js?v=3d17';
+import { audio } from './audio.js?v=3d17';
 
 /**
  * 中央液晶大屏渲染与状态控制（高还原参考图一主界面 & 参考图二叠叠乐界面 & 小玛丽界面）
@@ -83,6 +86,89 @@ export class CenterScreen {
     return 0;
   }
 
+  /**
+   * 构造无中奖连线的九宫格（保留真实二连听牌感，但避免意外串出大奖）
+   */
+  buildMissGrid() {
+    const g = new Array(9).fill(0).map(() => this.weightedRandomSymbol());
+    for (let pass = 0; pass < 8; pass++) {
+      let fixed = true;
+      for (const line of PAYLINES) {
+        const [a, b, c] = line.indices;
+        if (g[a] === g[b] && g[b] === g[c]) {
+          g[c] = (g[c] + 1 + Math.floor(Math.random() * (REEL_SYMBOLS.length - 1))) % REEL_SYMBOLS.length;
+          fixed = false;
+        }
+      }
+      if (fixed) break;
+    }
+    return g;
+  }
+
+  /**
+   * 构造指定 1~2 条目标连线的九宫格，并屏蔽其他未选中的意外连线，使综合出奖率稳定在 ~300% 左右
+   */
+  buildTargetGrid(targetLines, sym) {
+    const locked = new Set();
+    targetLines.forEach(line => line.indices.forEach(idx => locked.add(idx)));
+    const g = new Array(9).fill(0).map(() => Math.floor(Math.random() * SYMBOLS.length));
+    locked.forEach(idx => { g[idx] = sym; });
+    for (let pass = 0; pass < 10; pass++) {
+      let clean = true;
+      for (const line of PAYLINES) {
+        if (targetLines.includes(line)) continue;
+        const [a, b, c] = line.indices;
+        if (g[a] === g[b] && g[b] === g[c]) {
+          const freeIdx = line.indices.find(idx => !locked.has(idx));
+          if (freeIdx !== undefined) {
+            g[freeIdx] = (g[freeIdx] + 1 + Math.floor(Math.random() * (SYMBOLS.length - 1))) % SYMBOLS.length;
+            clean = false;
+          }
+        }
+      }
+      if (clean) break;
+    }
+    return g;
+  }
+
+  /**
+   * 综合出奖率经济模型（按 ~28.5% 进洞 SPIN 率设计，平均单次 SPIN 期望奖励 ~10.6 币 -> 奖励数/投币数 ≈ 300%）：
+   * - 普通横线 ×1: 10.2% | 普通斜线 ×2: 3.0% | 横+斜双线叠加: 0.6%
+   * - 小玛丽: 1.0% | 叠叠乐: 0.6% | JP1: 0.19% | JP2: 0.065% | JP3: 0.015%
+   */
+  rollBalancedGrid() {
+    const r = Math.random();
+    if (r < 0.102) {
+      const line = PAYLINES[Math.floor(Math.random() * 3)];
+      return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
+    }
+    if (r < 0.132) {
+      const line = PAYLINES[3 + Math.floor(Math.random() * 2)];
+      return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
+    }
+    if (r < 0.138) {
+      const hLine = PAYLINES[Math.floor(Math.random() * 3)];
+      const dLine = PAYLINES[3 + Math.floor(Math.random() * 2)];
+      return this.buildTargetGrid([hLine, dLine], Math.floor(Math.random() * SYMBOLS.length));
+    }
+    if (r < 0.148) {
+      return this.buildTargetGrid([PAYLINES[3]], MAGICIAN_INDEX); // 左上→右下魔术师 -> 小玛丽
+    }
+    if (r < 0.154) {
+      return this.buildTargetGrid([PAYLINES[4]], MAGICIAN_INDEX); // 右上→左下魔术师 -> 叠叠乐
+    }
+    if (r < 0.1559) {
+      return this.buildTargetGrid([PAYLINES[1]], MAGICIAN_INDEX); // 中行魔术师 -> JP1
+    }
+    if (r < 0.15655) {
+      return this.buildTargetGrid([PAYLINES[0]], MAGICIAN_INDEX); // 上行魔术师 -> JP2
+    }
+    if (r < 0.1567) {
+      return this.buildTargetGrid([PAYLINES[2]], MAGICIAN_INDEX); // 下行魔术师 -> JP3
+    }
+    return this.buildMissGrid();
+  }
+
   get isInRewardSequence() {
     return Boolean(
       this.pendingReward ||
@@ -110,16 +196,7 @@ export class CenterScreen {
     if (forcedGrid && forcedGrid.length === 9) {
       this.grid = [...forcedGrid];
     } else {
-      const g = new Array(9).fill(0).map(() => this.weightedRandomSymbol());
-      const roll = Math.random();
-      if (roll < 0.24) {
-        const line = PAYLINES[Math.floor(Math.random() * PAYLINES.length)];
-        const sym = Math.random() < 0.14
-          ? MAGICIAN_INDEX
-          : Math.floor(Math.random() * SYMBOLS.length);
-        line.indices.forEach(idx => { g[idx] = sym; });
-      }
-      this.grid = g;
+      this.grid = this.rollBalancedGrid();
     }
 
     // 为左、中、右三列构造自上而下滚动的连续图案带（分别向下滚过 18 / 28 / 38 个格子依次停稳）
@@ -246,20 +323,37 @@ export class CenterScreen {
     this.banner = { title, subtitle, amount, timer: duration, maxTimer: duration, waitForPayout };
   }
 
-  // ==================== 小玛丽小游戏 ====================
+  // ==================== 小玛丽小游戏（严格按图三 20 格排布，OUT 几率从 0% 起每轮提升 10%，最高 50%） ====================
+  planMarySteps(fromCursor, roundIndex) {
+    // 第 1 轮(roundIndex=0): 0%，第 2 轮: 10%，第 3 轮: 20%，第 4 轮: 30%，第 5 轮: 40%，第 6 轮起: 50%
+    const outProb = Math.min(0.5, roundIndex * 0.1);
+    const willHitOut = Math.random() < outProb;
+    const candidates = [];
+    MARY_RING.forEach((cell, idx) => {
+      if ((cell.type === 'out') === willHitOut) candidates.push(idx);
+    });
+    const targetIdx = candidates[Math.floor(Math.random() * candidates.length)];
+    const ringLen = MARY_RING.length;
+    const delta = (targetIdx - fromCursor + ringLen) % ringLen;
+    const fullLoops = (1 + Math.floor(Math.random() * 2)) * ringLen;
+    return fullLoops + (delta === 0 ? ringLen : delta);
+  }
+
   startMaryGame() {
     this.mode = 'mary';
     this.winningLines = [];
     this.banner = null;
+    const startCursor = 1; // 默认从顶行第 2 格（扇子）亮灯起跑，贴合图三
     this.mary = {
       active: true,
       phase: 'spin',
-      cursor: 0,
-      stepsLeft: 24 + Math.floor(Math.random() * 18),
+      cursor: startCursor,
+      stepsLeft: this.planMarySteps(startCursor, 0),
       stepTimer: 0,
       totalWon: 0,
-      rounds: 0,
-      lastHitText: '免费跑灯中...',
+      rounds: 0, // 已完成轮次数（0 表示第 1 轮，OUT 率 0%）
+      outRate: 0,
+      lastHitText: '第 1 轮 (OUT 0%)',
       pauseTimer: 0,
     };
     this.callbacks.onModeChange?.('mary');
@@ -271,10 +365,10 @@ export class CenterScreen {
 
     if (m.phase === 'spin') {
       m.stepTimer += dt;
-      const interval = m.stepsLeft > 12 ? 0.09
-        : m.stepsLeft > 6 ? 0.15
-        : m.stepsLeft > 3 ? 0.24
-        : 0.38;
+      const interval = m.stepsLeft > 14 ? 0.065
+        : m.stepsLeft > 7 ? 0.12
+        : m.stepsLeft > 3 ? 0.21
+        : 0.34;
       if (m.stepTimer >= interval) {
         m.stepTimer = 0;
         m.cursor = (m.cursor + 1) % MARY_RING.length;
@@ -286,7 +380,7 @@ export class CenterScreen {
           if (cell.type === 'out') {
             m.phase = 'end';
             m.pauseTimer = 2.4;
-            m.lastHitText = `停在 OUT! 结算 ${m.totalWon}`;
+            m.lastHitText = `OUT! 结算 ${m.totalWon}`;
             this.lastWinAmount = m.totalWon;
             audio.playMaryOut();
             if (m.totalWon > 0) {
@@ -299,9 +393,10 @@ export class CenterScreen {
             m.totalWon += gain;
             this.lastWinAmount = m.totalWon;
             m.rounds++;
+            m.outRate = Math.min(50, m.rounds * 10);
             m.phase = 'hit';
-            m.pauseTimer = 1.8;
-            m.lastHitText = `命中 ${sym.name} +${gain}!`;
+            m.pauseTimer = 1.5;
+            m.lastHitText = `${sym.name} +${gain} (下轮OUT ${m.outRate}%)`;
             audio.playWin();
           }
         }
@@ -310,7 +405,7 @@ export class CenterScreen {
       m.pauseTimer -= dt;
       if (m.pauseTimer <= 0) {
         m.phase = 'spin';
-        m.stepsLeft = 18 + Math.floor(Math.random() * 18);
+        m.stepsLeft = this.planMarySteps(m.cursor, m.rounds);
         m.stepTimer = 0;
       }
     } else if (m.phase === 'end') {
@@ -616,9 +711,10 @@ export class CenterScreen {
     // A. 顶部 JP1 / JP2 / JP3 / ALL 金框灯牌（还原图一顶部）
     this.renderTopJackpotBar(ctx, sx, sy, sw, jackpots);
 
-    // B. 主体区域（左侧主框 + 右侧信息牌）
+    // B. 主体区域（左侧主框 + 右侧信息牌；小玛丽模式按图三铺满主体宽幅 7×5 跑灯盘！）
+    const ticketH = 58;
     const mainY = sy + 27;
-    const mainH = sh - 27 - 54; // 留出底部 54px 给 8 张金色门票计分牌
+    const mainH = sh - 27 - ticketH;
     const leftW = sw - 80;
     const rightX = sx + leftW + 3;
     const rightW = 74;
@@ -630,12 +726,11 @@ export class CenterScreen {
       this.renderStackerColumns(ctx, sx + 4, mainY + 2, leftW - 4, mainH - 4, pools);
       this.renderRightHudColumn(ctx, rightX, mainY + 2, rightW, mainH - 4, stats, 'stacker');
     } else if (this.mode === 'mary') {
-      this.renderMaryBoard(ctx, sx + 4, mainY + 2, leftW - 4, mainH - 4, pools);
-      this.renderRightHudColumn(ctx, rightX, mainY + 2, rightW, mainH - 4, stats, 'mary');
+      this.renderMaryBoard(ctx, sx + 4, mainY + 2, sw - 8, mainH - 4, pools);
     }
 
-    // C. 底部 8 张金色马戏团门票计分牌（还原图一 & 图二最底部 8 格）
-    this.renderBottomTicketPools(ctx, sx, sy + sh - 54, sw, 54, pools);
+    // C. 底部 8 张金色马戏团门票计分牌（严格还原图二四角内凹切口金票外轮廓）
+    this.renderBottomTicketPools(ctx, sx, sy + sh - ticketH, sw, ticketH, pools);
 
     // D. 中奖 CONGRATULATIONS 半透明奖励框（严格还原最新实拍图一：叠在九宫格中央，底下图案与红连线清晰透出！）
     if (this.banner && this.mode === 'slot') {
@@ -1017,80 +1112,397 @@ export class CenterScreen {
   }
 
   /**
-   * 小玛丽跑灯主盘
+   * 1:1 还原参考图三的小玛丽跑灯主盘：
+   * - 外圈 7 列 × 5 行共 20 格青蓝色立体方砖（四角为红字 OUT，其余 16 格严格按图三排列 8 种图案）
+   * - 跑灯光标格呈现亮奶油黄发光底框
+   * - 中央 5×3 紫色菱格舞台内窗：左上金色雕花 SCORE 0000 计分牌 + 右侧举右手致意的紫帽魔术师与红按钮
    */
-  renderMaryBoard(ctx, x, y, w, h, pools) {
+  renderMaryBoard(ctx, x, y, w, h) {
     const m = this.mary;
-    const pad = 6;
-    const cols = 4;
-    const rows = 4;
-    const cw = (w - pad * 2) / cols;
-    const ch = (h - pad * 2) / rows;
+    const pad = 5;
 
-    const ringCoords = [
-      [0, 0], [1, 0], [2, 0], [3, 0],
-      [3, 1], [3, 2], [3, 3], [2, 3],
-      [1, 3], [0, 3], [0, 2], [0, 1],
-    ];
+    ctx.save();
+    // 1. 金色圆珠铆钉外大框
+    const frameG = ctx.createLinearGradient(x, y, x, y + h);
+    frameG.addColorStop(0, '#fef08a');
+    frameG.addColorStop(0.5, '#eab308');
+    frameG.addColorStop(1, '#a16207');
+    ctx.fillStyle = frameG;
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 6);
+    ctx.fill();
+    ctx.stroke();
 
-    ringCoords.forEach(([gc, gr], i) => {
-      const gx = x + pad + gc * cw;
-      const gy = y + pad + gr * ch;
-      const cell = MARY_RING[i];
+    // 外框一圈金色小圆珠装饰
+    ctx.save();
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([0.5, 4.5]);
+    ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+    ctx.restore();
+
+    const bx = x + pad;
+    const by = y + pad;
+    const bw = w - pad * 2;
+    const bh = h - pad * 2;
+    const cw = bw / MARY_COLS;
+    const ch = bh / MARY_ROWS;
+
+    // 深黑底槽
+    ctx.fillStyle = '#091016';
+    ctx.fillRect(bx, by, bw, bh);
+
+    // 2. 中央 5×3 紫色菱格舞台内窗
+    const inX = bx + cw;
+    const inY = by + ch;
+    const inW = cw * 5;
+    const inH = ch * 3;
+
+    const stageG = ctx.createLinearGradient(inX, inY, inX, inY + inH);
+    stageG.addColorStop(0, '#581c87');
+    stageG.addColorStop(0.55, '#4c1d95');
+    stageG.addColorStop(1, '#2e1065');
+    ctx.fillStyle = stageG;
+    ctx.fillRect(inX + 2, inY + 2, inW - 4, inH - 4);
+
+    // 紫色暗纹方格背景（还原图三内窗纹理）
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(inX + 3, inY + 3, inW - 6, inH - 6);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    for (let gx = 0; gx < inW; gx += 14) {
+      for (let gy = 0; gy < inH; gy += 14) {
+        if (((gx + gy) / 14) % 2 === 0) {
+          ctx.fillRect(inX + gx, inY + gy, 7, 7);
+        }
+      }
+    }
+
+    // 左上方 SCORE 标题 + 金色卷草雕花深褐椭圆计分牌（还原图三 `SCORE / 0000`）
+    const scoreCx = inX + inW * 0.30;
+    const scoreTopY = inY + 17;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 15px Georgia, "Times New Roman", serif';
+    ctx.strokeStyle = '#1c0a00';
+    ctx.lineWidth = 3.2;
+    ctx.strokeText('SCORE', scoreCx, scoreTopY);
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('SCORE', scoreCx, scoreTopY);
+
+    // 雕花卷草顶饰
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(scoreCx - 10, scoreTopY + 13, 6, Math.PI * 0.8, Math.PI * 2.1);
+    ctx.arc(scoreCx + 10, scoreTopY + 13, 6, Math.PI * 0.9, Math.PI * 2.2);
+    ctx.stroke();
+
+    // 椭圆深褐金边计分框
+    const plaqueY = scoreTopY + 38;
+    const plaqueRx = 54;
+    const plaqueRy = 22;
+    const pBg = ctx.createLinearGradient(0, plaqueY - plaqueRy, 0, plaqueY + plaqueRy);
+    pBg.addColorStop(0, '#451a03');
+    pBg.addColorStop(1, '#1c0a00');
+    ctx.fillStyle = pBg;
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(scoreCx, plaqueY, plaqueRx, plaqueRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(scoreCx, plaqueY, plaqueRx - 3, plaqueRy - 3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 位黄色大数字（如 0000）
+    const scoreStr = String(Math.max(0, Math.floor(m.totalWon))).padStart(4, '0');
+    ctx.font = '900 22px Georgia, "Arial Black", monospace';
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(scoreStr, scoreCx, plaqueY + 1);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(scoreStr, scoreCx, plaqueY + 1);
+
+    // 左下角低调显示本轮/下轮 OUT 概率与最近命中提示
+    const curOutPct = Math.min(50, m.rounds * 10);
+    const infoStr = m.phase === 'spin'
+      ? `第 ${m.rounds + 1} 轮 · OUT几率 ${curOutPct}%`
+      : m.lastHitText;
+    ctx.font = '800 9.5px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillText(infoStr, scoreCx, inY + inH - 12);
+
+    // 右侧举起右手致意的 3D 卡通紫帽魔术师 + 桌前红圆按钮（1:1 还原图三右侧角色！）
+    this.drawMaryMagicianCharacter(ctx, inX + inW * 0.74, inY + inH - 4);
+
+    ctx.restore(); // end inner clip
+
+    // 内窗金色圆珠镶边
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(inX + 1.5, inY + 1.5, inW - 3, inH - 3);
+    ctx.save();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([0.5, 3.6]);
+    ctx.strokeRect(inX + 1.5, inY + 1.5, inW - 3, inH - 3);
+    ctx.restore();
+
+    // 3. 绘制外圈 20 格青蓝色方砖与发光跑灯框
+    MARY_RING.forEach((cell, i) => {
+      const gx = bx + cell.col * cw;
+      const gy = by + cell.row * ch;
       const active = i === m.cursor;
 
       ctx.save();
-      ctx.fillStyle = active
-        ? '#fde047'
-        : (cell.type === 'out' ? '#4c0519' : 'rgba(15, 23, 42, 0.88)');
-      ctx.strokeStyle = active ? '#ffffff' : (cell.type === 'out' ? '#f43f5e' : '#f59e0b');
-      ctx.lineWidth = active ? 2.6 : 1.3;
-      ctx.beginPath();
-      ctx.roundRect(gx + 2, gy + 2, cw - 4, ch - 4, 5);
-      ctx.fill();
-      ctx.stroke();
+      if (active) {
+        // 图三同款：选中格整块亮奶油黄发光底框
+        const actG = ctx.createLinearGradient(gx, gy, gx, gy + ch);
+        actG.addColorStop(0, '#ffffff');
+        actG.addColorStop(0.45, '#fef9c3');
+        actG.addColorStop(1, '#fde047');
+        ctx.fillStyle = actG;
+        ctx.shadowColor = '#fef08a';
+        ctx.shadowBlur = 10;
+        ctx.fillRect(gx + 0.5, gy + 0.5, cw - 1, ch - 1);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#a16207';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(gx + 1.2, gy + 1.2, cw - 2.4, ch - 2.4);
+      } else {
+        // 图三同款：青蓝色圆角立体方砖
+        const tileG = ctx.createLinearGradient(gx, gy, gx, gy + ch);
+        tileG.addColorStop(0, '#67e8f9');
+        tileG.addColorStop(0.28, '#22d3ee');
+        tileG.addColorStop(0.82, '#0891b2');
+        tileG.addColorStop(1, '#0e7490');
+        ctx.fillStyle = tileG;
+        ctx.strokeStyle = '#083344';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(gx + 1.5, gy + 1.5, cw - 3, ch - 3, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // 顶部立体高光边
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(gx + 5, gy + 3);
+        ctx.lineTo(gx + cw - 5, gy + 3);
+        ctx.stroke();
+      }
 
       if (cell.type === 'out') {
-        ctx.fillStyle = active ? '#9f1239' : '#fb7185';
-        ctx.font = '900 13px "Arial Black", sans-serif';
+        // 图三四角珊瑚红粗黑边立体 `OUT`
+        ctx.font = '900 14px "Arial Black", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('OUT', gx + cw / 2, gy + ch / 2);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#1f0707';
+        ctx.lineWidth = 3.8;
+        ctx.strokeText('OUT', gx + cw / 2, gy + ch / 2 + 1);
+        const outG = ctx.createLinearGradient(0, gy + ch * 0.25, 0, gy + ch * 0.75);
+        outG.addColorStop(0, '#fca5a5');
+        outG.addColorStop(0.45, '#ef4444');
+        outG.addColorStop(1, '#b91c1c');
+        ctx.fillStyle = outG;
+        ctx.fillText('OUT', gx + cw / 2, gy + ch / 2 + 1);
       } else {
-        drawSymbolIcon(ctx, cell.idx, gx + cw / 2 - 9, gy + ch / 2, Math.min(cw, ch) * 0.76);
-        ctx.fillStyle = active ? '#0f172a' : '#fde047';
-        ctx.font = '900 11px monospace';
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(pools[cell.idx]), gx + cw - 6, gy + ch / 2);
+        drawSymbolIcon(ctx, cell.idx, gx + cw / 2, gy + ch / 2 + 0.5, Math.min(cw, ch) * 0.88);
       }
       ctx.restore();
     });
 
-    const cx = x + pad + cw + 4;
-    const cy = y + pad + ch + 4;
-    const cW = cw * 2 - 8;
-    const cH = ch * 2 - 8;
-    ctx.fillStyle = 'rgba(24, 10, 42, 0.94)';
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 2;
+    ctx.restore();
+  }
+
+  /**
+   * 绘制参考图三小玛丽内窗右侧：举起右手的紫金星礼帽魔术师 + 红色大圆按钮
+   */
+  drawMaryMagicianCharacter(ctx, baseX, bottomY) {
+    ctx.save();
+    ctx.translate(baseX, bottomY);
+
+    // 左侧桌台上的红色立体大按钮（图三魔术师右侧/身前红按钮）
+    ctx.fillStyle = '#e2e8f0';
     ctx.beginPath();
-    ctx.roundRect(cx, cy, cW, cH, 8);
+    ctx.ellipse(-44, -6, 12, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const btnG = ctx.createRadialGradient(-46, -12, 1, -44, -9, 10);
+    btnG.addColorStop(0, '#fda4af');
+    btnG.addColorStop(0.5, '#e11d48');
+    btnG.addColorStop(1, '#881337');
+    ctx.fillStyle = btnG;
+    ctx.beginPath();
+    ctx.ellipse(-44, -9.5, 9.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 举起的右手臂（蓝色衣袖 + 白袖口 + 张开的五指手掌，还原图三经典挥手姿势！）
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-18, -28);
+    ctx.lineTo(-34, -34);
+    ctx.lineTo(-42, -52);
+    ctx.stroke();
+
+    // 白色袖口
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.ellipse(-42, -53, 5.5, 3, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 张开的手掌
+    ctx.fillStyle = '#fed7aa';
+    ctx.strokeStyle = '#9a3412';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(-43, -62, 6.2, 7.5, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    for (let f = -2; f <= 1; f++) {
+      ctx.beginPath();
+      ctx.roundRect(-44.5 + f * 2.6, -73, 2.2, 8, 1);
+      ctx.fill();
+    }
+
+    // 躯干：天蓝色魔术礼服 + 白色纽扣衬衫
+    const coatG = ctx.createLinearGradient(-22, -38, 22, 0);
+    coatG.addColorStop(0, '#38bdf8');
+    coatG.addColorStop(1, '#0284c7');
+    ctx.fillStyle = coatG;
+    ctx.beginPath();
+    ctx.moveTo(-20, 0);
+    ctx.lineTo(-18, -34);
+    ctx.quadraticCurveTo(0, -40, 18, -34);
+    ctx.lineTo(22, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // 白衬衫与纽扣
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-7, -34, 14, 34);
+    ctx.fillStyle = '#475569';
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.arc(0, -21 + k * 7, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 红色蝴蝶领结
+    ctx.fillStyle = '#ef4444';
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -33);
+    ctx.lineTo(-10, -38);
+    ctx.lineTo(-10, -28);
+    ctx.closePath();
+    ctx.moveTo(0, -33);
+    ctx.lineTo(10, -38);
+    ctx.lineTo(10, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -33, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 圆润头部、耳朵、大眼睛、圆鼻头与棕色翘八字胡
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath();
+    ctx.arc(-18, -54, 4, 0, Math.PI * 2);
+    ctx.arc(18, -54, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    const faceG = ctx.createRadialGradient(-3, -58, 2, 0, -54, 19);
+    faceG.addColorStop(0, '#ffedd5');
+    faceG.addColorStop(1, '#fdba74');
+    ctx.fillStyle = faceG;
+    ctx.strokeStyle = '#9a3412';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(0, -54, 17.5, 16, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f472b6';
-    ctx.font = '900 12px "Microsoft YaHei", sans-serif';
-    ctx.fillText('★ 小玛丽 FREE ★', cx + cW / 2, cy + 20);
+    // 眼睛
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(-6, -57, 3.3, 3.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(6, -57, 3.3, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(-5.6, -57, 1.9, 0, Math.PI * 2);
+    ctx.arc(5.6, -57, 1.9, 0, Math.PI * 2);
+    ctx.fill();
 
+    // 大圆鼻头 + 翘胡子
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath();
+    ctx.ellipse(0, -52, 4.6, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath();
+    ctx.moveTo(0, -48);
+    ctx.quadraticCurveTo(-8, -45, -12, -50);
+    ctx.quadraticCurveTo(-8, -42, 0, -45);
+    ctx.quadraticCurveTo(8, -42, 12, -50);
+    ctx.quadraticCurveTo(8, -45, 0, -48);
+    ctx.fill();
+
+    // 紫色金星高顶魔术礼帽（还原图三标志性紫礼帽！）
+    const hatG = ctx.createLinearGradient(-22, -96, 22, -68);
+    hatG.addColorStop(0, '#c084fc');
+    hatG.addColorStop(0.5, '#9333ea');
+    hatG.addColorStop(1, '#6b21a8');
+    ctx.fillStyle = hatG;
+    ctx.strokeStyle = '#4c1d95';
+    ctx.lineWidth = 1.3;
+
+    // 帽筒
+    ctx.beginPath();
+    ctx.moveTo(-16, -68);
+    ctx.lineTo(-20, -94);
+    ctx.quadraticCurveTo(0, -98, 20, -94);
+    ctx.lineTo(16, -68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 粉色帽带
+    ctx.fillStyle = '#e879f9';
+    ctx.fillRect(-16.5, -74, 33, 4.5);
+
+    // 宽帽檐
+    ctx.fillStyle = hatG;
+    ctx.beginPath();
+    ctx.ellipse(0, -68, 27, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 帽身金色五角星
     ctx.fillStyle = '#fde047';
-    ctx.font = '900 22px monospace';
-    ctx.fillText(`+${m.totalWon}`, cx + cW / 2, cy + 50);
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('★  ★', 0, -82);
 
-    ctx.fillStyle = '#e0f2fe';
-    ctx.font = '700 10.5px "Microsoft YaHei", sans-serif';
-    ctx.fillText(m.lastHitText, cx + cW / 2, cy + 76);
+    ctx.restore();
   }
 
   /**
@@ -1163,39 +1575,57 @@ export class CenterScreen {
       drawGoldPlate(y + 104, 'TIME', this.stacker.timeLeft);
       drawGoldPlate(y + 151, 'PLAY', this.stacker.coinsLeftToDrop);
     } else {
-      // 还原图一右侧下部的 OUT [?] 百叶窗框 + SPIN [4颗圆灯]
+      // 还原图一右侧下部的 OUT 框（平时显示百叶窗与 ?；当某图案灯满 30 次后下一次亮起时，打开框显示该待 OUT 图案！）
       const outY = y + 104;
       const outH = 50;
-      ctx.fillStyle = '#facc15';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 1.5;
+      const activeOuts = stats.outSymbols || [];
+      const hasOutTarget = activeOuts.length > 0;
+      const blink = Math.sin(this.animTime * 12) > 0;
+
+      ctx.fillStyle = hasOutTarget ? (blink ? '#dc2626' : '#991b1b') : '#facc15';
+      ctx.strokeStyle = hasOutTarget ? '#fef08a' : '#78350f';
+      ctx.lineWidth = hasOutTarget ? 2.0 : 1.5;
       ctx.beginPath();
       ctx.roundRect(x + 6, outY + 7, w - 12, outH - 7, 3);
       ctx.fill();
       ctx.stroke();
 
-      // 百叶窗横纹
-      ctx.fillStyle = '#cbd5e1';
-      for (let i = 0; i < 5; i++) {
-        ctx.fillRect(x + 10, outY + 11.5 + i * 7, w - 20, 4);
-      }
-
-      // OUT 标题与中央金色大问号 ?
+      // OUT 标题
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '900 9.5px "Arial Black", serif';
       ctx.strokeStyle = '#000';
       ctx.lineWidth = 2.5;
       ctx.strokeText('OUT', x + w / 2, outY + 3.5);
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = hasOutTarget && blink ? '#fde047' : '#ef4444';
       ctx.fillText('OUT', x + w / 2, outY + 3.5);
 
-      ctx.font = '900 26px Georgia, serif';
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 3;
-      ctx.strokeText('?', x + w / 2, outY + 31);
-      ctx.fillStyle = '#facc15';
-      ctx.fillText('?', x + w / 2, outY + 31);
+      if (hasOutTarget) {
+        // 打开百叶窗，在右侧 OUT 框正中央显示当前亮起且若通过即被 OUT 清零的图案！
+        ctx.fillStyle = '#fffbeb';
+        ctx.beginPath();
+        ctx.roundRect(x + 9, outY + 10, w - 18, outH - 13, 2);
+        ctx.fill();
+
+        if (activeOuts.length === 1) {
+          drawSymbolIcon(ctx, activeOuts[0], x + w / 2, outY + 29, 32);
+        } else {
+          drawSymbolIcon(ctx, activeOuts[0], x + w / 2 - 13, outY + 29, 24);
+          drawSymbolIcon(ctx, activeOuts[1], x + w / 2 + 13, outY + 29, 24);
+        }
+      } else {
+        // 平时闭合百叶窗横纹 + 中央金色大问号 ?
+        ctx.fillStyle = '#cbd5e1';
+        for (let i = 0; i < 5; i++) {
+          ctx.fillRect(x + 10, outY + 11.5 + i * 7, w - 20, 4);
+        }
+        ctx.font = '900 26px Georgia, serif';
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 3;
+        ctx.strokeText('?', x + w / 2, outY + 31);
+        ctx.fillStyle = '#facc15';
+        ctx.fillText('?', x + w / 2, outY + 31);
+      }
 
       // 最下方 SPIN 椭圆灯座（4 颗圆灯珠）
       const spY = y + 161;
@@ -1232,48 +1662,53 @@ export class CenterScreen {
   }
 
   /**
-   * 还原图一 & 图二屏幕最底部：8 张金色马戏团门票计分牌（冰蓝黑边立体大数字 + 图案）
+   * 1:1 还原参考图二：屏幕底部 8 张「四角圆弧内凹切口 + 金珠点阵内边 + 冰蓝粗黑边大数字」门票计分牌
    */
   renderBottomTicketPools(ctx, sx, sy, sw, sh, pools) {
-    ctx.fillStyle = '#1e1b4b';
+    // 顶部细银白舞台灯珠底衬（还原图二上方浅灰白边缘）
+    const barG = ctx.createLinearGradient(sx, sy, sx, sy + sh);
+    barG.addColorStop(0, '#cbd5e1');
+    barG.addColorStop(0.18, '#475569');
+    barG.addColorStop(1, '#1e1b4b');
+    ctx.fillStyle = barG;
     ctx.fillRect(sx, sy, sw, sh);
 
     const w = sw / 8;
     for (let i = 0; i < 8; i++) {
-      const tx = sx + i * w + 1.5;
+      const tx = sx + i * w + 1.0;
       const ty = sy + 2;
-      const tw = w - 3;
-      const th = sh - 4;
+      const tw = w - 2.0;
+      const th = sh - 3.5;
 
-      // 金色门票外底
-      const cardG = ctx.createLinearGradient(tx, ty, tx, ty + th);
-      cardG.addColorStop(0, '#fef08a');
-      cardG.addColorStop(0.5, '#eab308');
-      cardG.addColorStop(1, '#a16207');
-      ctx.fillStyle = cardG;
-      ctx.beginPath();
-      ctx.roundRect(tx, ty, tw, th, 4);
-      ctx.fill();
+      // 四角圆弧内凹切口金票框 + 一整圈明黄金珠点阵内边
+      drawNotchedTicketPlaque(ctx, tx, ty, tw, th, { notchR: 5.8 });
 
-      // 棕金门票内框
-      ctx.fillStyle = '#b45309';
-      ctx.beginPath();
-      ctx.roundRect(tx + 2.5, ty + 2.5, tw - 5, th - 5, 2);
-      ctx.fill();
+      // 下半部立体图案
+      drawSymbolIcon(ctx, i, tx + tw / 2, ty + th - 17, 30);
 
-      // 下半部图案
-      drawSymbolIcon(ctx, i, tx + tw / 2, ty + th - 16, 28);
-
-      // 上半部冰蓝黑边立体数字（还原图一 `99` 样式）
+      // 上半部图二同款冰蓝色厚黑描边立体数字（如 `99`）
       const valStr = String(pools[i]);
-      ctx.font = '900 15px "Arial Black", sans-serif';
+      ctx.save();
+      ctx.font = '900 16px "Arial Black", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 3.2;
-      ctx.strokeText(valStr, tx + tw / 2, ty + 13);
-      ctx.fillStyle = pools[i] >= 100 ? '#fde047' : '#7dd3fc';
-      ctx.fillText(valStr, tx + tw / 2, ty + 13);
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#05080f';
+      ctx.lineWidth = 3.8;
+      ctx.strokeText(valStr, tx + tw / 2, ty + 14);
+
+      const numG = ctx.createLinearGradient(0, ty + 6, 0, ty + 22);
+      if (pools[i] >= 100) {
+        numG.addColorStop(0, '#fffbeb');
+        numG.addColorStop(1, '#facc15');
+      } else {
+        numG.addColorStop(0, '#e0f2fe');
+        numG.addColorStop(0.5, '#7dd3fc');
+        numG.addColorStop(1, '#38bdf8');
+      }
+      ctx.fillStyle = numG;
+      ctx.fillText(valStr, tx + tw / 2, ty + 14);
+      ctx.restore();
     }
   }
 

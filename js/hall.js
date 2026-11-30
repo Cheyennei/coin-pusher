@@ -1,0 +1,353 @@
+import * as T from '../vendor/three-0.180.0/three.module.min.js';
+import { CABINET, HALL } from './config.js?v=3d17';
+import { buildHall } from './hall-world.js?v=3d17';
+import { audio } from './audio.js?v=3d17';
+
+const directions = {
+  KeyW: [0,-1], ArrowUp: [0,-1], KeyS: [0,1], ArrowDown: [0,1],
+  KeyA: [-1,0], ArrowLeft: [-1,0], KeyD: [1,0], ArrowRight: [1,0],
+};
+
+export class ArcadeHall {
+  constructor(game) {
+    this.game = game;
+    this.floorY = CABINET.pedestalBottom;
+    this.stoolDepth = HALL.machineZ + CABINET.seatDepth;
+    this.world = buildHall(game.view.scene, this.floorY, this.stoolDepth);
+    this.player = this.world.avatar.root;
+    this.player.position.set(-545,0,this.stoolDepth+980);
+    this.camera = new T.PerspectiveCamera(48,1,8,14000);
+    this.mode = 'walking';
+    this.keys = new Set();
+    this.touch = new Map();
+    this.walkPhase = 0;
+    this.stride = 0;
+    this.dialog = null;
+    this.interact = document.getElementById('hall-interact');
+    this.depositBtn = document.getElementById('hall-deposit');
+    this.hint = document.getElementById('hall-hint');
+    this.basketEl = document.getElementById('hall-basket');
+    this.cardEl = document.getElementById('hall-card');
+    this.cardCoins = 0;         // 会员卡里已存入的币数
+    this.depositing = null;     // 正在数币的动画状态
+    this.bindDeposit();
+    this.bind();
+    this.world.avatar.pose(0,0);
+    this.updateCamera();
+  }
+
+  get playing() { return this.mode === 'playing'; }
+
+  /** 是否站在存币机可操作范围内 */
+  get nearDeposit() {
+    const { x,z } = this.player.position;
+    return Math.hypot(x-HALL.depositX, z-HALL.depositZ) < HALL.depositReach;
+  }
+
+  /** 距离最近的座位序号（每台机器正前方一个座位）；不在任何座位附近返回 -1 */
+  get nearSeatIndex() {
+    const { x,z } = this.player.position;
+    if (z <= this.stoolDepth-190) return -1;
+    let best = -1, bestDist = 620;
+    this.world.seats.forEach((seat,i) => {
+      const d = Math.hypot(x-seat.position.x,z-seat.position.z);
+      if (d < bestDist) { bestDist = d; best = i; }
+    });
+    return best;
+  }
+
+  get nearSeats() { return this.nearSeatIndex >= 0; }
+
+  canStand(x,z) {
+    const radius = 96;
+    if (Math.abs(x)>HALL.halfWidth-160 || z < HALL.backWallZ+260 || z > HALL.frontWallZ-170) return false;
+    for (const o of this.world.obstacles) {
+      const dx=Math.max(0,Math.abs(x-o.x)-o.w/2);
+      const dz=Math.max(0,Math.abs(z-o.z)-o.d/2);
+      if (dx*dx+dz*dz < radius*radius) return false;
+    }
+    // 座位本身不挡路：只有站到凳子正中心才会被弹开，玩家可以贴着凳子走到任何一台机器前
+    return this.world.seats.every(s => Math.hypot(x-s.position.x,z-s.position.z)>CABINET.seatGap);
+  }
+
+  /** 走回漫游区时若脚下离凳子太近，沿最近方向推开到凳子外侧 */
+  unstickFromSeats() {
+    for (const seat of this.world.seats) {
+      const dx = this.player.position.x - seat.position.x;
+      const dz = this.player.position.z - seat.position.z;
+      const d = Math.hypot(dx, dz);
+      const min = CABINET.seatGap + 70;
+      if (d < min) {
+        const nx = d > 1e-3 ? dx / d : 0, nz = d > 1e-3 ? dz / d : 1;
+        this.player.position.x = seat.position.x + nx * min;
+        this.player.position.z = seat.position.z + nz * min;
+      }
+    }
+  }
+
+  clearInput() {
+    this.keys.clear();
+    this.touch.clear();
+    document.querySelectorAll('#hall-pad .pressed').forEach(el => el.classList.remove('pressed'));
+  }
+
+  /** 靠近哪个座位按 E 就直接坐下，不再弹确认框 */
+  sitNearest() {
+    if (this.mode !== 'walking') return;
+    const index = this.nearSeatIndex;
+    if (index < 0) return;
+    this.clearInput();
+    this.sit(index);
+  }
+
+  sit(index) {
+    this.seatIndex = index;
+    this.seat = this.world.seats[index];
+    this.sitFrom = this.player.position.clone();
+    this.sitTime = 0;
+    this.mode = 'sitting';
+    this.interact.hidden = true;
+    this.hint.textContent = '正在入座';
+  }
+
+  startPlaying() {
+    this.mode = 'playing';
+    document.body.dataset.location = 'machine';
+    this.world.room.visible = false;
+    const view = this.game.view;
+    this.game.setActiveUnit(this.seatIndex);
+    view.setHallMode(false);
+    view.overview = false;
+    document.getElementById('btn-overview').textContent = '查看整机';
+    view.resetCamera();
+    // 按座位位于左侧还是右侧给视角一点点侧向偏角，让机台看起来正对自己
+    view.yaw = this.seat.position.x < 0 ? .06 : this.seat.position.x > 0 ? -.06 : 0;
+    view.setCamera();
+    document.getElementById('btn-leave-seat').focus({preventScroll:true});
+  }
+
+  standUp() {
+    if (!this.playing) return;
+    const game = this.game;
+    game.autoDrop = false;
+    game.burstQueue = 0;
+    document.getElementById('btn-auto').classList.remove('active');
+    document.getElementById('auto-status').textContent = '关闭';
+    game.view.cancelGesture();
+    this.clearInput();
+    this.mode = 'walking';
+    this.player.position.set(this.seat.position.x,0,this.stoolDepth+240);
+    this.unstickFromSeats();
+    this.player.rotation.y = Math.PI;
+    this.world.avatar.pose(0,0);
+    this.world.room.visible = true;
+    game.view.setHallMode(true);
+    document.body.dataset.location = 'hall';
+    this.updateCamera();
+    window.scrollTo(0,0);
+    game.canvas.focus({preventScroll:true});
+  }
+
+  bind() {
+    this.interact.addEventListener('click',()=>this.sitNearest());
+    this.depositBtn?.addEventListener('click',()=>this.openDeposit());
+    document.getElementById('btn-leave-seat').addEventListener('click',()=>this.standUp());
+    window.addEventListener('keydown',e=>{
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.playing) {
+        if (e.code==='Escape' && !document.querySelector('dialog[open]') &&
+          document.getElementById('rules-modal').classList.contains('hidden')) this.standUp();
+        return;
+      }
+      if (this.mode!=='walking') return;
+      if (directions[e.code]) {
+        e.preventDefault();
+        this.keys.add(e.code);
+      } else if (e.code==='KeyE' && !e.repeat) {
+        e.preventDefault();
+        // 站在存币机前优先投币入卡，否则坐下最近座位
+        if (this.nearDeposit && this.basketCount() > 0) this.openDeposit();
+        else this.sitNearest();
+      }
+    });
+    window.addEventListener('keyup',e=>this.keys.delete(e.code));
+    window.addEventListener('blur',()=>this.clearInput());
+    document.addEventListener('visibilitychange',()=>{ if(document.hidden) this.clearInput(); });
+    document.querySelectorAll('#hall-pad button').forEach(btn=>{
+      btn.addEventListener('pointerdown',e=>{
+        if (this.mode!=='walking') return;
+        e.preventDefault();
+        btn.setPointerCapture(e.pointerId);
+        this.touch.set(e.pointerId,btn.dataset.move);
+        btn.classList.add('pressed');
+      });
+      const release=e=>{
+        this.touch.delete(e.pointerId);
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('pointerup',release);
+      btn.addEventListener('lostpointercapture',release);
+      btn.addEventListener('pointercancel',release);
+    });
+  }
+
+  updateCamera() {
+    const {x,z} = this.player.position;
+    const aspect = this.game.canvas.clientWidth/Math.max(1,this.game.canvas.clientHeight);
+    if (aspect !== this.camera.aspect) {
+      this.camera.aspect = aspect;
+      this.camera.fov = aspect<.85 ? 62 : 48;
+      this.camera.updateProjectionMatrix();
+    }
+    const distance = aspect<.85 ? 3050 : 2650;
+    this.camera.position.set(x*.4+50,this.floorY+1880,z+distance);
+    this.camera.lookAt(x*.35,this.floorY+540,z-820);
+  }
+
+  // ==================== 存币机：倒币 → 旋转数币 → 入卡 ====================
+  basketCount() {
+    return this.game.units.reduce((n, u) => n + u.pusher.basketCoins.length, 0);
+  }
+
+  /** 汇总三台机器收币筐里的币，一次性倒入存币机 */
+  drainBaskets() {
+    let total = 0;
+    for (const u of this.game.units) {
+      total += u.pusher.basketCoins.length;
+      u.pusher.basketCoins.length = 0;
+    }
+    return total;
+  }
+
+  bindDeposit() {
+    this.depositDialog = document.getElementById('deposit-dialog');
+    this.depositCountEl = document.getElementById('deposit-count');
+    this.depositCardEl = document.getElementById('deposit-card');
+    this.depositTipEl = document.getElementById('deposit-tip');
+    this.depositAllBtn = document.getElementById('btn-deposit-all');
+    this.hopperCoinsEl = document.getElementById('hopper-coins');
+
+    this.depositAllBtn.addEventListener('click', () => this.startDeposit());
+    document.getElementById('btn-deposit-cancel').addEventListener('click', () => this.closeDeposit());
+    this.depositDialog.addEventListener('close', () => { this.depositing = null; });
+  }
+
+  openDeposit() {
+    if (this.mode !== 'walking' || this.depositDialog.open) return;
+    this.clearInput();
+    const total = this.basketCount();
+    this.depositAllBtn.disabled = total === 0;
+    this.depositAllBtn.textContent = total > 0
+      ? `🧺 倒入整筐（${total} 枚）`
+      : '🧺 收币筐是空的';
+    this.depositTipEl.textContent = total > 0
+      ? '把收币筐里的币倒进数币口，机器会旋转逐枚点数'
+      : '收币筐里还没有币，先回到推币机前把币槽里的币收进筐';
+    this.depositCountEl.textContent = '0';
+    this.depositCardEl.textContent = this.cardCoins;
+    this.hopperCoinsEl.replaceChildren();
+    this.depositDialog.showModal();
+  }
+
+  closeDeposit() {
+    this.depositing = null;
+    if (this.depositDialog.open) this.depositDialog.close();
+  }
+
+  startDeposit() {
+    if (this.depositing) return;
+    const coins = this.drainBaskets();
+    if (coins <= 0) return;
+    this.depositing = { total: coins, counted: 0, timer: 0 };
+    this.depositAllBtn.disabled = true;
+    this.depositAllBtn.textContent = '旋转数币中…';
+    this.depositTipEl.textContent = '转盘正在逐枚清点硬币…';
+    this.depositCountEl.textContent = '0';
+    // 倒出的一摞硬币撒在转盘上
+    this.hopperCoinsEl.replaceChildren(...Array.from({ length: Math.min(coins, 28) }, (_, i) => {
+      const el = document.createElement('i');
+      const a = i * 2.399, r = 6 + (i % 6) * 7;
+      el.style.setProperty('--x', `${Math.cos(a) * r}px`);
+      el.style.setProperty('--y', `${Math.sin(a) * r}px`);
+      el.style.setProperty('--d', `${i * 22}ms`);
+      return el;
+    }));
+  }
+
+  updateDeposit(dt) {
+    const kiosk = this.world.kiosk;
+    if (kiosk) kiosk.turntable.rotation.y += dt * (this.depositing ? 9 : 0.6);
+    if (!this.depositing) return;
+    const d = this.depositing;
+    d.timer += dt;
+    // 每 0.055 秒点一枚
+    const tick = 0.055;
+    while (d.timer >= tick && d.counted < d.total) {
+      d.timer -= tick;
+      d.counted++;
+      this.depositCountEl.textContent = d.counted;
+      if (d.counted % 7 === 0) {
+        const el = this.hopperCoinsEl.firstElementChild;
+        if (el) el.remove();
+      }
+    }
+    if (d.counted >= d.total) {
+      this.cardCoins += d.total;
+      this.depositCardEl.textContent = this.cardCoins;
+      this.depositTipEl.textContent = `✅ 已存入 ${d.total} 枚到会员卡`;
+      this.depositAllBtn.textContent = '🧺 收币筐是空的';
+      this.depositing = null;
+      this.game.showToast(`💳 已存入 ${d.total} 枚代币到会员卡（余额 ${this.cardCoins}）`);
+      audio.playWin();
+      this.updateWallet();
+    }
+  }
+
+  updateWallet() {
+    if (this.basketEl) this.basketEl.textContent = this.basketCount();
+    if (this.cardEl) this.cardEl.textContent = this.cardCoins;
+  }
+
+  update(dt) {
+    if (this.playing) return;
+    if (this.mode==='sitting') {
+      this.sitTime += dt;
+      const t=Math.min(1,this.sitTime/.78), ease=t*t*(3-2*t);
+      const target=this.seat.position;
+      this.player.position.x=T.MathUtils.lerp(this.sitFrom.x,target.x,ease);
+      this.player.position.z=T.MathUtils.lerp(this.sitFrom.z,target.z,ease);
+      this.player.rotation.y *= Math.exp(-dt*12);
+      this.world.avatar.pose(0,ease);
+      if (t===1) this.startPlaying();
+    } else if (this.mode==='walking') {
+      let dx=0,dz=0;
+      for (const key of new Set([...this.keys,...this.touch.values()])) {
+        dx+=directions[key][0]; dz+=directions[key][1];
+      }
+      const len=Math.hypot(dx,dz), pos=this.player.position;
+      if (len) {
+        const distance=1100*dt/len;
+        const x=pos.x+dx*distance,z=pos.z+dz*distance;
+        if (this.canStand(x,pos.z)) pos.x=x;
+        if (this.canStand(pos.x,z)) pos.z=z;
+        this.player.rotation.y=Math.atan2(-dx,-dz);
+        this.walkPhase+=dt*10;
+      }
+      this.stride=T.MathUtils.damp(this.stride,len ? Math.sin(this.walkPhase) : 0,22,dt);
+      this.world.avatar.pose(this.stride,0);
+      const near=this.nearSeatIndex;
+      const atKiosk=this.nearDeposit && this.basketCount()>0;
+      if (this.interact.hidden===(near>=0)) this.interact.hidden=near<0;
+      if (this.depositBtn) {
+        if (this.depositBtn.hidden===atKiosk) this.depositBtn.hidden=!atKiosk;
+        if (atKiosk) this.interact.hidden=true;
+      }
+      const prompt = atKiosk ? `存币机 · 收币筐 ${this.basketCount()} 枚，按 E 投币入卡`
+        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机前的座位，或到存币机投币入卡';
+      if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
+      this.updateWallet();
+    }
+    this.updateDeposit(dt);
+    this.updateCamera();
+  }
+}

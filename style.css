@@ -178,13 +178,13 @@ html, body {
   pointer-events: none;
 }
 
-.scene-toolbar span, #btn-camera {
+.scene-toolbar span, .scene-toolbar button {
   border-radius: 6px;
   background: #0b191be0;
   padding: 5px 8px;
 }
 
-#btn-camera {
+.scene-toolbar button {
   color: #ffe0a0;
   border: 1px solid #9e8052;
   cursor: pointer;
@@ -417,6 +417,74 @@ html, body {
 .jp-item.jp3 strong { color: #f87171; }
 .jp-item.jpall strong { color: #fbbf24; }
 
+.debug-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.debug-head-row h3 {
+  margin: 0;
+}
+
+.mini-reset-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mini-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tele-item {
+  background: rgba(2, 10, 14, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 8px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tele-item.wide {
+  grid-column: 1 / -1;
+  border-color: rgba(125, 255, 107, 0.35);
+  background: rgba(16, 52, 36, 0.42);
+}
+
+.tele-item span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tele-item strong {
+  font-size: 14px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.tele-item strong.cyan { color: var(--cyan); }
+.tele-item strong.gold { color: var(--gold); }
+.tele-item strong.muted { color: #f87171; }
+.tele-item strong.lime { color: var(--lime); font-size: 15px; }
+
 .debug-note {
   margin: 0 0 8px;
   font-size: 11px;
@@ -556,3 +624,267 @@ html, body {
     padding: 7px 6px;
   }
 }
+
+#plate-dialog {
+  border: 1px solid #8d743d;
+  border-radius: 8px;
+  padding: 8px;
+  color: #ffedc5;
+  background: #162122;
+  max-width: calc(100vw - 24px);
+}
+#plate-dialog::backdrop { background: rgb(4 13 17 / 78%); }
+#plate-dialog canvas {
+  display: block;
+  width: min(420px, calc(100vw - 46px), calc(60svh - 52px));
+  height: auto;
+}
+#plate-dialog form { text-align: center; margin-top: 6px; }
+#plate-dialog button {
+  border: 1px solid #aa8d56;
+  background: #233338;
+  color: inherit;
+  border-radius: 5px;
+  padding: 5px 18px;
+  cursor: pointer;
+}
+
+/* The hall and the seated machine share one canvas and one running game. */
+#hall-hud { display: none; }
+body[data-location="hall"] { overflow: hidden; }
+body[data-location="hall"] .app-shell { max-width: none; padding: 0; }
+body[data-location="hall"] :is(.hud-bar,.side-panel,.control-deck,.scene-toolbar,.toast-layer) { display: none; }
+body[data-location="hall"] .cabinet { width: 100%; border: 0; border-radius: 0; }
+body[data-location="hall"] #game-canvas { height: 100svh; cursor: default; outline: 0; }
+body[data-location="hall"] #hall-hud { display: block; position: absolute; inset: 0; pointer-events: none; }
+#hall-hud button, #seat-dialog button { cursor: pointer; pointer-events: auto; font: inherit; }
+.hall-heading,.hall-controls,.hall-prompt { position: absolute; color: #fff2d9; }
+.hall-heading { top: 22px; left: 25px; display: flex; align-items: center; gap: 12px; text-shadow: 0 2px 8px #10131c; }
+.hall-heading h1 { font-size: clamp(20px,2.5vw,32px); letter-spacing: .1em; margin: 0; }
+.hall-star { color: #ffcf79; font-size: 32px; }
+.hall-controls,.hall-prompt { background: #111c2bea; border: 1px solid #9e8a7080; border-radius: 9px; }
+.hall-controls { top: 24px; right: 24px; padding: 9px 15px; font-size: 14px; }
+.hall-prompt { bottom: max(24px,env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 12px 17px; white-space: nowrap; }
+#hall-interact,.seat-options button { background: #f0c783; border: 1px solid #ffdda6; border-radius: 6px; color: #352519; padding: 8px 13px; font-weight: 700; }
+#hall-interact kbd { border: 1px solid #8b693d; padding: 0 4px; border-radius: 3px; font: inherit; font-size: 12px; }
+#hall-pad { display: none; }
+#seat-dialog { margin: auto; width: min(340px,90vw); border: 1px solid #9c8663; border-radius: 12px; background: #172734; color: #f8ead3; padding: 22px; }
+#seat-dialog::backdrop { background: #0b131bc2; }
+.seat-heading,.seat-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.seat-heading h2 { margin: 4px 0 0; font-size: 25px; }
+.seat-heading small { color: #d9b074; }
+.seat-cancel { background: transparent; color: #edddc4; border: 0; padding: 6px 10px; font-size: 22px !important; }
+.seat-options { margin-top: 20px; }
+.seat-options button { flex: 1; }
+#seat-dialog button:focus-visible,#hall-interact:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+@media (pointer: coarse), (max-width: 640px) {
+  .hall-controls { display: none; }
+  .hall-heading { top: 12px; left: 15px; }
+  #hall-pad { display: grid; position: absolute; left: 14px; bottom: max(16px,env(safe-area-inset-bottom)); grid-template-columns: repeat(3,42px); gap: 3px; }
+  #hall-pad button { touch-action: none; border: 1px solid #a6a5a9; border-radius: 6px; background: #182537d9; color: #ffe8c4; height: 42px; font-size: 22px; }
+  #hall-pad button:first-child { grid-column: 2; }
+  #hall-pad button:nth-child(2) { grid-column: 1; }
+  #hall-pad .pressed { background: #796447; }
+  .hall-prompt { left: auto; right: 12px; transform: none; flex-direction: column; gap: 5px; padding: 8px 11px; font-size: 13px; }
+  #hall-interact kbd { display: none; }
+}
+
+/* ===== 出币口堵塞 · 右下角收币提示 ===== */
+.jam-panel {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 268px;
+  padding: 12px 13px 11px;
+  border-radius: 12px;
+  background: linear-gradient(165deg, #3a0f14ee, #1b0a0dee);
+  border: 2px solid #ef4444;
+  box-shadow: 0 10px 30px #000a, 0 0 0 1px #7f1d1d inset;
+  color: #ffe4e6;
+  z-index: 5;
+  animation: jamIn .28s ease-out;
+}
+
+.jam-panel[hidden] { display: none; }
+
+@keyframes jamIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+.jam-title {
+  font: 900 13.5px "Microsoft YaHei", sans-serif;
+  color: #fecaca;
+  animation: jamBlink 1.2s ease-in-out infinite;
+}
+
+@keyframes jamBlink { 50% { opacity: .55; } }
+
+.jam-desc {
+  margin: 5px 0 9px;
+  font: 12px/1.5 "Microsoft YaHei", sans-serif;
+  color: #fca5a5;
+}
+
+.jam-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid #fca5a5;
+  background: linear-gradient(180deg, #fbbf24, #d97706);
+  color: #2a1500;
+  font: 900 13px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+
+.jam-btn small {
+  font: 700 11px monospace;
+  color: #451a03;
+  opacity: .85;
+}
+
+.jam-btn.collecting {
+  background: linear-gradient(180deg, #86efac, #16a34a);
+  border-color: #bbf7d0;
+}
+
+.jam-btn.collecting::after {
+  content: " 暂停";
+  font-weight: 700;
+}
+
+.jam-meter {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 3px;
+  background: #450a0a;
+  overflow: hidden;
+}
+
+.jam-meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #fbbf24, #ef4444);
+  transition: width .18s linear;
+}
+
+/* ===== 游戏厅 HUD 钱包 & 存币机弹窗 ===== */
+.hall-wallet {
+  position: absolute;
+  left: 22px;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 14px;
+  padding: 9px 15px;
+  border-radius: 9px;
+  background: #111c2bea;
+  border: 1px solid #9e8a7080;
+  color: #fff2d9;
+  font: 13px "Microsoft YaHei", sans-serif;
+}
+
+.hall-wallet b { color: #7dd3fc; font-family: monospace; font-size: 15px; }
+
+#deposit-dialog {
+  margin: auto;
+  width: min(420px, 92vw);
+  border: 2px solid #c1975e;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #102a38, #071319);
+  color: #e8f4f8;
+  padding: 16px 20px 18px;
+  box-shadow: 0 24px 60px #000c;
+}
+
+#deposit-dialog::backdrop { background: #040d11c9; backdrop-filter: blur(3px); }
+#deposit-dialog h2 { margin: 0 0 12px; font-size: 17px; color: #ffd452; letter-spacing: .04em; }
+.deposit-close { position: absolute; top: 8px; right: 10px; }
+.deposit-close button {
+  background: transparent; border: 0; color: #9fb8c4; font-size: 20px; cursor: pointer;
+}
+.deposit-body { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+.deposit-hopper {
+  position: relative;
+  width: 190px;
+  height: 150px;
+  border-radius: 50% 50% 14px 14px;
+  background: radial-gradient(circle at 50% 32%, #2c4a5e, #12222d 70%);
+  border: 2px solid #3f6d85;
+  box-shadow: inset 0 0 26px #0009;
+  overflow: hidden;
+}
+
+.hopper-coins {
+  position: absolute;
+  left: 50%; top: 46%;
+  width: 0; height: 0;
+  animation: hopperSpin 1.6s linear infinite;
+}
+
+@keyframes hopperSpin { to { transform: rotate(360deg); } }
+
+.hopper-coins i {
+  position: absolute;
+  width: 15px; height: 15px;
+  margin: -7.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff6c8, #e0a52c 55%, #8a5a12);
+  box-shadow: 0 0 0 1px #6b4310;
+  transform: translate(var(--x), var(--y));
+  animation: coinDrop .4s backwards;
+  animation-delay: var(--d);
+}
+
+@keyframes coinDrop {
+  from { opacity: 0; transform: translate(var(--x), calc(var(--y) - 70px)) scale(.6); }
+}
+
+.hopper-base {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  padding: 4px 0;
+  text-align: center;
+  font: 800 12px "Microsoft YaHei", sans-serif;
+  color: #ffd452;
+  background: #0b161dcc;
+}
+
+.deposit-counter, .deposit-card {
+  display: flex; align-items: baseline; justify-content: space-between;
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 9px;
+  background: #0a1a22;
+  border: 1px solid #235063;
+}
+
+.counter-label, .deposit-card span { font: 12px "Microsoft YaHei", sans-serif; color: #8fb6c8; }
+.deposit-counter strong {
+  font: 900 30px monospace; color: #7dd3fc; letter-spacing: .06em;
+}
+.deposit-card strong { font: 900 20px monospace; color: #ffd452; }
+.deposit-tip {
+  margin: 0; text-align: center; font: 12px/1.5 "Microsoft YaHei", sans-serif; color: #9fb8c4;
+}
+.deposit-actions { display: flex; gap: 10px; margin-top: 14px; }
+.deposit-btn {
+  flex: 1;
+  padding: 11px;
+  border-radius: 9px;
+  border: 1px solid #3f6d85;
+  background: #16303d;
+  color: #d7ecf5;
+  font: 800 13px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.deposit-btn.primary {
+  border-color: #ffdda6;
+  background: linear-gradient(180deg, #fbbf24, #d97706);
+  color: #2a1500;
+}
+.deposit-btn:disabled { opacity: .5; cursor: default; }

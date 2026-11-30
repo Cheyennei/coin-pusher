@@ -3,13 +3,14 @@ class ArcadeAudio {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.quiet = false; // 非当前座位的机台在后台运行时静音
     this.noiseBuf = null;
     this.lastPegTime = 0;
     this.lastClinkTime = 0;
   }
 
   ensure() {
-    if (!this.enabled) return null;
+    if (!this.enabled || this.quiet) return null;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) this.ctx = new AC();

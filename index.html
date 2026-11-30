@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=3d1" />
+  <link rel="stylesheet" href="style.css?v=3d17" />
 </head>
-<body>
+<body data-location="hall">
   <div class="app-shell">
     <!-- 顶部信息栏 -->
     <header class="hud-bar">
@@ -35,8 +35,13 @@
           <span class="stat-label">待转 SPIN</span>
           <span class="stat-val lime" id="ui-spins">0</span>
         </div>
+        <div class="stat-pill">
+          <span class="stat-label">机内待出</span>
+          <span class="stat-val muted" id="ui-jam">0</span>
+        </div>
       </div>
       <div class="hud-actions">
+        <button class="mini-btn" id="btn-leave-seat">起身离座</button>
         <button class="mini-btn" id="btn-sound" title="开关音效">🔊 音效</button>
         <button class="mini-btn" id="btn-rules" title="查看玩法规则">📖 规则</button>
         <button class="mini-btn accent" id="btn-debug-toggle" title="打开测试面板">🛠️ 调试</button>
@@ -48,13 +53,42 @@
       <div class="cabinet">
         <!-- 立体机箱玻璃视窗 -->
         <div class="canvas-stage" id="canvas-stage">
-          <canvas id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角"></canvas>
+          <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
+          <div id="hall-hud">
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><h1>星光游戏厅</h1></header>
+            <div class="hall-controls"><span>WASD / 方向键移动</span></div>
+            <div class="hall-prompt" aria-live="polite">
+              <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
+              <button type="button" id="hall-interact" hidden>坐下 <kbd>E</kbd></button>
+              <button type="button" id="hall-deposit" hidden>投币入卡 <kbd>E</kbd></button>
+            </div>
+            <div id="hall-pad" aria-label="移动人物">
+              <button data-move="ArrowUp" aria-label="前进">↑</button>
+              <button data-move="ArrowLeft" aria-label="向左">←</button>
+              <button data-move="ArrowDown" aria-label="后退">↓</button>
+              <button data-move="ArrowRight" aria-label="向右">→</button>
+            </div>
+            <div class="hall-wallet" id="hall-wallet">
+              <span>🧺 收币筐 <b id="hall-basket">0</b></span>
+              <span>💳 会员卡 <b id="hall-card">0</b></span>
+            </div>
+          </div>
           <div class="scene-toolbar">
-            <span>拖动转动视角 · 滚轮或双指缩放</span>
+            <span>上下拖移视野 · 左右拖转角 · 滚轮缩放</span>
+            <button type="button" id="btn-overview">查看整机</button>
             <button type="button" id="btn-camera">复位视角</button>
           </div>
           <div id="scene-error" role="alert" hidden></div>
           <div class="toast-layer" id="toast-layer"></div>
+          <!-- 出币口被币堆堵住时，右下角出现的收币提示 -->
+          <div class="jam-panel" id="jam-panel" hidden>
+            <div class="jam-title">⛔ 出币口被币堆堵住</div>
+            <div class="jam-desc">把币槽里的币收进前方收币筐，币堆降下后自动恢复出币</div>
+            <button type="button" class="jam-btn" id="btn-collect">
+              <span>🧺 收币进筐</span><small id="collect-progress">0 / 0</small>
+            </button>
+            <div class="jam-meter"><i id="jam-meter-fill"></i></div>
+          </div>
         </div>
 
         <!-- 底部立体街机操控台 -->
@@ -107,24 +141,68 @@
         </div>
 
         <div class="panel-card debug-card" id="debug-card">
-          <h3>🛠️ 快速测试面板</h3>
-          <p class="debug-note">一键验证连线倍率叠加、JP 大奖与双小游戏：</p>
+          <div class="debug-head-row">
+            <h3>🛠️ 后台统计 & 调试</h3>
+            <button class="mini-reset-btn" id="btn-reset-stats" title="清零运营统计数据">清零统计</button>
+          </div>
+          <div class="telemetry-grid">
+            <div class="tele-item"><span>投币数</span><strong id="stat-inserted">0</strong></div>
+            <div class="tele-item"><span>出币数</span><strong class="cyan" id="stat-collected">0</strong></div>
+            <div class="tele-item"><span>奖励数</span><strong class="gold" id="stat-rewarded">0</strong></div>
+            <div class="tele-item"><span>侧方回收数</span><strong class="muted" id="stat-sidelost">0</strong></div>
+            <div class="tele-item wide"><span>综合出奖率 (奖励 ÷ 投币)</span><strong class="gold" id="stat-award-rate">0.0%</strong></div>
+            <div class="tele-item wide"><span>总的回报率 (出币 ÷ 投币)</span><strong class="lime" id="stat-rtp">0.0%</strong></div>
+          </div>
+          <p class="debug-note">一键验证连线倍率叠加、右侧 OUT 清零与双小游戏：</p>
           <div class="debug-btns">
             <button class="dbg-btn" data-action="spin">触发 1 次 SPIN</button>
+            <button class="dbg-btn pink" data-action="out-warn">测试右侧 OUT 预警</button>
             <button class="dbg-btn" data-action="win-line">横线三连 (×1)</button>
             <button class="dbg-btn" data-action="win-diag">斜线三连 (×2)</button>
             <button class="dbg-btn" data-action="win-multi">横+斜双线独立叠加</button>
+            <button class="dbg-btn" data-action="boost-pools">全部图案池 +20</button>
             <button class="dbg-btn gold" data-action="jp1">触发 JP1 (中行魔术师)</button>
             <button class="dbg-btn gold" data-action="jp2">触发 JP2 (上行魔术师)</button>
             <button class="dbg-btn gold" data-action="jp3">触发 JP3 (下行魔术师)</button>
             <button class="dbg-btn pink" data-action="mary">左上→右下斜线魔术师(小玛丽)</button>
             <button class="dbg-btn cyan" data-action="stacker">右上→左下斜线魔术师(叠叠乐)</button>
-            <button class="dbg-btn" data-action="boost-pools">全部图案池 +20</button>
           </div>
         </div>
       </aside>
     </main>
   </div>
+
+
+
+  <dialog id="plate-dialog" aria-label="机台规则图牌">
+    <div class="plate-image"></div>
+    <form method="dialog"><button type="submit" autofocus>关闭</button></form>
+  </dialog>
+
+  <!-- 存币机：倒币、旋转数币、入卡 -->
+  <dialog id="deposit-dialog" aria-label="存币机">
+    <form method="dialog" class="deposit-close"><button type="submit">✕</button></form>
+    <h2>🏦 存币机 · COIN DEPOSIT</h2>
+    <div class="deposit-body">
+      <div class="deposit-hopper" id="deposit-hopper">
+        <div class="hopper-coins" id="hopper-coins"></div>
+        <div class="hopper-base">投币口</div>
+      </div>
+      <div class="deposit-counter">
+        <span class="counter-label">本次数币</span>
+        <strong id="deposit-count">0</strong>
+      </div>
+      <div class="deposit-card">
+        <span>💳 会员卡余额</span>
+        <strong id="deposit-card">0</strong>
+      </div>
+      <p class="deposit-tip" id="deposit-tip">把收币筐里的币倒进数币口，机器会旋转逐枚点数</p>
+    </div>
+    <div class="deposit-actions">
+      <button type="button" class="deposit-btn primary" id="btn-deposit-all">🧺 倒入整筐（0 枚）</button>
+      <button type="button" class="deposit-btn" id="btn-deposit-cancel">取消</button>
+    </div>
+  </dialog>
 
   <!-- 规则说明弹窗 -->
   <div class="modal-backdrop hidden" id="rules-modal">
@@ -136,8 +214,8 @@
       <div class="modal-body">
         <ul>
           <li><strong>右上导币轨道 & 刷子控制：</strong>代币从右上角口子滑入轨道滚向中央雨刷；点击「刷子摇摆/固定」（或按 <code>W</code> 键）可随时锁定刷子角度定投瞄准！</li>
-          <li><strong>钉阵与 BONUS SPIN：</strong>雨刷下方 8 钉、板面错落钉阵、SPIN 上方 7 钉、SPIN 下方 8 钉层层分流；穿过移动的蓝盾 <code>BONUS SPIN</code> 即可触发九宫格旋转一次。</li>
-          <li><strong>八图案圆洞：</strong>最下方 8 个图案圆洞每次只亮 1 个，硬币穿过亮灯洞使该图案分数池 <code>+1</code>（上限 100），随后亮灯切换到下一个洞。</li>
+          <li><strong>钉阵与 BONUS SPIN</strong>　普通币的中心向下穿过蓝盾 <code>BONUS SPIN</code> 的中央区域时，会加入一次九宫格抽奖。派奖期间命中的抽奖会排队。</li>
+          <li><strong>八图案圆洞与右侧 OUT 机制：</strong>最下方 8 个图案圆洞每次随机点亮 2 个（可重合在同一个洞），正常游戏硬币穿过任一亮灯洞使该图案分数池 <code>+1</code>（上限 100，奖励期间图案不 <code>+1</code>），随后熄灭等待 <code>0.2</code> 秒再随机亮起下一组图案；任一图案每累计亮满 30 次后，下一次亮起时将显示在大屏右侧 <code>OUT</code> 框中，若硬币在此时穿过该亮灯图案，其分数池将被 <code>OUT</code> 清零！</li>
           <li><strong>九宫格连线算分：</strong>
             <ul>
               <li>横向 3 连：<code>该图案当前累积分数 × 1</code></li>
@@ -152,12 +230,12 @@
               <li>右上→左下斜线 3 个魔术师（不发 JP）→ <strong>叠叠乐小游戏</strong>（6 枚免费币 + 倒计时，1~6 层倍率为 <code>1/3/5/10/20/30</code>，单列叠满 6 个触达 FINISH 提前结算）</li>
             </ul>
           </li>
-          <li><strong>奖励吐币与真实硬币槽：</strong>中奖获得的奖励硬币同样从右上角出币口沿轨道吐出下落（<strong>奖励硬币不参与 BONUS SPIN</strong>），落入推盘并被推板从正前扇形边缘推落掉出后，会弹跳进入最下方的<strong>不锈钢硬币槽</strong>中才正式计入你的可用硬币！</li>
+          <li><strong>派奖与取币</strong>　奖励币从右上方进入钉板，再落到推盘。硬币从推盘正前沿掉入玻璃内的回收井后，机器逐枚计数，从玻璃外取币槽上方的出币口返币。返币落入槽内时计入可用余额。左右护板下的落币由机器回收。</li>
         </ul>
       </div>
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=3d1"></script>
+  <script type="module" src="js/main.js?v=3d17"></script>
 </body>
 </html>
