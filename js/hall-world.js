@@ -1,5 +1,5 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { MACHINE_COUNT, machineX, HALL } from './config.js?v=3d17';
+import { MACHINE_COUNT, machineX, HALL } from './config.js?v=3d18';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 

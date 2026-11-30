@@ -1,4 +1,4 @@
-import { LAYOUT, drawSymbolIcon } from './config.js?v=3d17';
+import { LAYOUT, drawSymbolIcon } from './config.js?v=3d18';
 
 // The die-cut backing and the screen print share the same normalized outline.
 export function shieldOutline(path, width, height, up = 1) {

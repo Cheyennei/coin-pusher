@@ -1,9 +1,9 @@
-import { ArcadeHall } from './hall.js?v=3d17';
-import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, CABINET } from './config.js?v=3d17';
-import { MachineView } from './scene.js?v=3d17';
-import { audio } from './audio.js?v=3d17';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=3d17';
-import { CenterScreen } from './screen.js?v=3d17';
+import { ArcadeHall } from './hall.js?v=3d18';
+import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, CABINET } from './config.js?v=3d18';
+import { MachineView } from './scene.js?v=3d18';
+import { audio } from './audio.js?v=3d18';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=3d18';
+import { CenterScreen } from './screen.js?v=3d18';
 
 // JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）
 const JP_KEYS = ['JP1', 'JP2', 'JP3', 'ALL'];
@@ -40,7 +40,7 @@ class MachineUnit {
         this.toast(jam
           ? '⛔ 出币口被币堆堵住了！把币收进收币筐腾出空间'
           : '✅ 币堆已降下，出币口恢复出币');
-        this.syncJamPanel();
+        if (this.isActive) game.syncJamPanel();
       },
     });
 
@@ -522,6 +522,7 @@ class CoinPusherGame {
   }
 
   loop(now) {
+    requestAnimationFrame((t) => this.loop(t));
     // 固定物理步长使碰撞和摇臂不依赖渲染帧率；返回后台标签时舍弃长暂停。
     this.accumulator += Math.min(0.12, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -532,7 +533,6 @@ class CoinPusherGame {
     }
     if (this.hall.playing) this.updateHUD();
     this.view.render();
-    requestAnimationFrame((t) => this.loop(t));
   }
 }
 

@@ -1,7 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, HALL } from './config.js?v=3d17';
-import { buildHall } from './hall-world.js?v=3d17';
-import { audio } from './audio.js?v=3d17';
+import { CABINET, HALL } from './config.js?v=3d18';
+import { buildHall } from './hall-world.js?v=3d18';
+import { audio } from './audio.js?v=3d18';
 
 const directions = {
   KeyW: [0,-1], ArrowUp: [0,-1], KeyS: [0,1], ArrowDown: [0,1],

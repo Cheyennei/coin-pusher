@@ -7,8 +7,8 @@ import {
   PUSHER_THICKNESS,
   SPIN_OPENING_RADIUS,
   GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET,
-} from './config.js?v=3d17';
-import { audio } from './audio.js?v=3d17';
+} from './config.js?v=3d18';
+import { audio } from './audio.js?v=3d18';
 
 
 import { World, Vec2, Circle, Box, Polygon } from '../vendor/planck-1.4.2/planck.mjs';
@@ -710,6 +710,16 @@ export class PusherPhysics {
     this.trayCoins.push(c);
   }
 
+  _removeTrayCoinAt(index) {
+    const [c] = this.trayCoins.splice(index, 1);
+    if (c && c._cellIdx !== undefined) {
+      const bucket = this.trayGrid[c._cellIdx];
+      const bi = bucket.indexOf(c);
+      if (bi >= 0) bucket.splice(bi, 1);
+    }
+    return c;
+  }
+
   /**
    * 玩家投币：从币堆最高处取走一枚实体币。币槽为空时返回 false。
    */
@@ -719,12 +729,7 @@ export class PusherPhysics {
     for (let i = 1; i < this.trayCoins.length; i++) {
       if (this.trayCoins[i].z > this.trayCoins[top].z) top = i;
     }
-    const [c] = this.trayCoins.splice(top, 1);
-    if (c._cellIdx !== undefined) {
-      const bucket = this.trayGrid[c._cellIdx];
-      const bi = bucket.indexOf(c);
-      if (bi >= 0) bucket.splice(bi, 1);
-    }
+    const c = this._removeTrayCoinAt(top);
     this.pickupCoins.push({ ...c, t: 0 });
     return true;
   }
@@ -757,7 +762,7 @@ export class PusherPhysics {
       for (let i = 1; i < this.trayCoins.length; i++) {
         if (this.trayCoins[i].z > this.trayCoins[top].z) top = i;
       }
-      const [c] = this.trayCoins.splice(top, 1);
+      const c = this._removeTrayCoinAt(top);
       const layer = Math.floor(slot / (cols * rows));
       const cell = slot % (cols * rows);
       const col = cell % cols, row = Math.floor(cell / cols);
@@ -1101,7 +1106,7 @@ export class PusherPhysics {
       let cnt = 0;
       let best = null;
       let bestTop = -Infinity;
-      while (coins[supportStart].y <= c.y - minD) supportStart++;
+      while (supportStart < n && coins[supportStart].y <= c.y - minD) supportStart++;
       for (let j = supportStart; j < n && coins[j].y < c.y + minD; j++) {
         if (j === i) continue;
         const b = coins[j];
