@@ -16,6 +16,7 @@ export const REEL_SYMBOLS = [...SYMBOLS, { id: 'magician', name: '魔术师', we
 const magicianImage = new Image();
 magicianImage.src = new URL('../assets/magician.png', import.meta.url).href;
 
+export const CABINET = { boardTop: 648, trayFloor: -78 };
 export const POOL_MAX = 100;
 
 // 叠叠乐 1~6 层对应倍率
@@ -46,20 +47,16 @@ export const MARY_RING = [
   { type: 'out' },
 ];
 
-// 画布分区布局常量（600 x 995，上方 8 图案总宽与下方推动盘 1:1 等宽对齐 + 真机隐藏式镀铬侧翼护台）
+// 竖直钉板坐标：原点在板面左上，单位与三维机柜一致。
 export const LAYOUT = {
   W: 600,
-  H: 995,
 
   // 背板与 8 个图案区有效左右边界（总宽 472px，与下方推动盘宽度 100% 一致）
   BOARD_LEFT: 64,
   BOARD_RIGHT: 536,
-  BOARD_TOP: 10,
-  BOARD_BOTTOM: 618,
 
   // 右上角出币口 + 左右对称漏斗斜轨 → 中央开口下方双摆臂雨刷
   COIN_EXIT_X: 530,
-  COIN_EXIT_Y: 28,
   LEFT_RAMP_OUT_X: 66,
   LEFT_RAMP_OUT_Y: 18,
   LEFT_RAMP_IN_X: 256,
@@ -98,20 +95,6 @@ export const LAYOUT = {
   // 最下方一排 8 个圆形图案灯洞
   HOLE_Y: 550,
   HOLE_H: 46,
-
-  // HAPPINESS & FUNNY 金属铭牌条
-  PLAQUE_Y: 598,
-  PLAQUE_H: 24,
-
-  // 下方 3D 推币台画布起止 Y
-  BED_TOP_Y: 626,
-  BED_BOTTOM_Y: 882,
-
-  // 最底部真实 3D 不锈钢硬币槽（接币盘 Coin Tray）
-  TRAY_TOP_Y: 896,
-  TRAY_BOTTOM_Y: 986,
-  TRAY_LEFT: 42,
-  TRAY_RIGHT: 558,
 };
 
 // 每列图案中心也是末排钉心。硬币和 SPIN 净开口共用同一尺度。

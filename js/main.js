@@ -1,12 +1,13 @@
-import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, LAYOUT } from './config.js?v=14';
-import { audio } from './audio.js?v=14';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=14';
-import { CenterScreen } from './screen.js?v=14';
+import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX } from './config.js';
+import { MachineView } from './scene.js';
+import { audio } from './audio.js';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js';
+import { CenterScreen } from './screen.js';
 
 class CoinPusherGame {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
-    this.ctx = this.canvas.getContext('2d');
+    this.accumulator = 0;
 
     // 玩家与奖池初始状态（贴合参考图三数值风格）
     this.credits = 200;
@@ -29,7 +30,7 @@ class CoinPusherGame {
 
     this.effects = new EffectsLayer();
 
-    this.pusher = new PusherPhysics(this.effects, {
+    this.pusher = new PusherPhysics({
       onCoinCollected: (n) => {
         this.credits += n;
         this.totalCollected += n;
@@ -57,7 +58,6 @@ class CoinPusherGame {
     });
 
     this.board = new BoardPhysics(this.effects, {
-      canEjectReward: () => this.pusher.coins.length < 182,
       onBonusSpin: () => {
         this.spinQueue++;
       },
@@ -82,24 +82,10 @@ class CoinPusherGame {
       },
     });
 
-    this.initMarquee();
+    this.view = new MachineView(this.canvas, this);
     this.bindUI();
     this.updateModeUI('slot');
     requestAnimationFrame((t) => this.loop(t));
-  }
-
-  initMarquee() {
-    const container = document.getElementById('marquee-lights');
-    if (!container) return;
-    container.innerHTML = '';
-    this.bulbs = [];
-    for (let i = 0; i < 24; i++) {
-      const b = document.createElement('span');
-      b.className = 'bulb' + (i % 2 === 1 ? ' alt' : '');
-      container.appendChild(b);
-      this.bulbs.push(b);
-    }
-    this.bulbTick = 0;
   }
 
   toggleWiper() {
@@ -159,10 +145,6 @@ class CoinPusherGame {
 
     btnDebugToggle.addEventListener('click', () => {
       debugCard.classList.toggle('collapsed');
-    });
-
-    this.canvas.addEventListener('pointerdown', () => {
-      this.tryDropCoin();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -308,15 +290,6 @@ class CoinPusherGame {
   }
 
   update(dt) {
-    this.bulbTick += dt;
-    if (this.bulbTick >= 0.28 && this.bulbs) {
-      this.bulbTick = 0;
-      const phase = Math.floor(performance.now() / 280) % 2;
-      this.bulbs.forEach((b, i) => {
-        b.classList.toggle('dim', i % 2 === phase);
-      });
-    }
-
     if (this.burstQueue > 0) {
       this.burstTimer += dt;
       if (this.burstTimer >= 0.16) {
@@ -352,44 +325,30 @@ class CoinPusherGame {
 
     this.pusher.update(dt);
     this.effects.update(dt);
-    this.updateHUD();
-  }
-
-  render() {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, LAYOUT.W, LAYOUT.H);
-
-    // 1. 立体机箱背板、放射绿光、8圆洞背光与黄铜铭牌
-    const stackerCounts = this.screen.mode === 'stacker' ? this.screen.stacker.counts : null;
-    this.board.renderBackdrop(ctx, this.pools, stackerCounts);
-
-    // 2. 中央液晶屏幕（高还原图一主界面 / 图二叠叠乐 / 小玛丽）
-    this.screen.render(ctx, this.pools, this.jackpots, {
-      credits: this.credits,
-      totalCollected: this.totalCollected,
-      payoutQueue: this.board.payoutQueue,
-      spinQueue: this.spinQueue,
-    });
-
-    // 3. 前景立体五金层（右上导币轨 + 雨刷 + 全板镀铬/亚克力钉阵 + 蓝盾 BONUS SPIN + 下落硬币投影）
-    this.board.renderForeground(ctx);
-
-    // 4. 下方 3D 立体透视推币台、厚边金币堆与底部不锈钢硬币槽
-    this.pusher.render(ctx, this.credits);
-
-    // 5. 粒子与飘字特效
-    this.effects.render(ctx);
   }
 
   loop(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    // 固定物理步长使碰撞和摇臂不依赖渲染帧率；返回后台标签时舍弃长暂停。
+    this.accumulator += Math.min(0.12, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
-    this.update(dt);
-    this.render();
+    const step = 1 / 60;
+    while (this.accumulator >= step) {
+      this.update(step);
+      this.accumulator -= step;
+    }
+    this.updateHUD();
+    this.view.render();
     requestAnimationFrame((t) => this.loop(t));
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__game = new CoinPusherGame();
+  try {
+    window.__game = new CoinPusherGame();
+  } catch (error) {
+    console.error(error);
+    const status = document.getElementById('scene-error');
+    status.hidden = false;
+    status.textContent = '3D 场景启动失败。请使用支持 WebGL 2 的浏览器并开启硬件加速，然后刷新。';
+  }
 });

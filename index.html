@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>魔术马戏团 · 经典街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=14" />
+  <title>魔术马戏团 · 3D 街机推币机</title>
+  <link rel="stylesheet" href="style.css?v=3d1" />
 </head>
 <body>
   <div class="app-shell">
@@ -12,7 +12,7 @@
     <header class="hud-bar">
       <div class="brand-badge">
         <span class="spark">★</span>
-        <span>MAGIC CIRCUS · 欢乐马戏团推币机</span>
+        <span>MAGIC CIRCUS · 3D 推币机</span>
       </div>
       <div class="hud-stats">
         <div class="stat-pill">
@@ -46,12 +46,14 @@
     <!-- 机台主体 -->
     <main class="cabinet-wrap">
       <div class="cabinet">
-        <!-- 顶部立体跑马灯檐 -->
-        <div class="marquee-lights" id="marquee-lights"></div>
-
         <!-- 立体机箱玻璃视窗 -->
         <div class="canvas-stage" id="canvas-stage">
-          <canvas id="game-canvas" width="600" height="995"></canvas>
+          <canvas id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角"></canvas>
+          <div class="scene-toolbar">
+            <span>拖动转动视角 · 滚轮或双指缩放</span>
+            <button type="button" id="btn-camera">复位视角</button>
+          </div>
+          <div id="scene-error" role="alert" hidden></div>
           <div class="toast-layer" id="toast-layer"></div>
         </div>
 
@@ -156,6 +158,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=14"></script>
+  <script type="module" src="js/main.js?v=3d1"></script>
 </body>
 </html>

@@ -141,65 +141,64 @@ html, body {
 
 /* 立体街机外框（多层金属高光与机柜厚重立体感） */
 .cabinet {
-  width: 628px;
+  width: 790px;
   max-width: 100%;
-  background:
-    linear-gradient(90deg, #0b3d3e 0%, #1d6d68 8%, #10494b 50%, #1d6d68 92%, #093234 100%);
-  border-radius: 24px;
-  padding: 10px 12px 14px;
-  border: 3px solid #f59e0b;
-  box-shadow:
-    0 26px 65px rgba(0, 0, 0, 0.85),
-    0 0 0 4px #78350f,
-    0 0 36px rgba(45, 212, 191, 0.18),
-    inset 0 2px 3px rgba(255, 255, 255, 0.35),
-    inset 0 -8px 18px rgba(0, 0, 0, 0.7);
-  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #52675f;
+  border-radius: 16px;
+  background: #122426;
+  box-shadow: 0 20px 60px #0009;
 }
 
-.marquee-lights {
-  display: flex;
-  justify-content: space-between;
-  padding: 2px 10px 8px;
-}
-
-.bulb {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #fffbeb, #facc15 65%, #b45309 100%);
-  box-shadow: 0 0 9px #fde047;
-  transition: opacity 0.15s;
-}
-
-.bulb.alt {
-  background: radial-gradient(circle at 35% 35%, #ecfeff, #38bdf8 65%, #0369a1 100%);
-  box-shadow: 0 0 9px #38f2ff;
-}
-
-.bulb.dim {
-  opacity: 0.26;
-  box-shadow: none;
-}
-
-/* 机箱内嵌钢化玻璃窗边框 */
 .canvas-stage {
   position: relative;
-  width: 100%;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 3px solid #ca8a04;
-  box-shadow:
-    0 6px 18px rgba(0, 0, 0, 0.7),
-    inset 0 0 28px rgba(0, 0, 0, 0.88);
-  background: #041518;
-  cursor: pointer;
+  background: #0c191c;
 }
 
 #game-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: clamp(420px, 74svh, 900px);
+  touch-action: none;
+  cursor: grab;
+}
+
+#game-canvas:active { cursor: grabbing; }
+
+.scene-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #d3dcd4;
+  font: 12px/1.4 "Microsoft YaHei", sans-serif;
+  pointer-events: none;
+}
+
+.scene-toolbar span, #btn-camera {
+  border-radius: 6px;
+  background: #0b191be0;
+  padding: 5px 8px;
+}
+
+#btn-camera {
+  color: #ffe0a0;
+  border: 1px solid #9e8052;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#scene-error {
+  position: absolute;
+  top: 45%;
+  inset-inline: 12%;
+  padding: 18px;
+  border-radius: 8px;
+  background: #14282c;
+  text-align: center;
 }
 
 .toast-layer {
@@ -540,6 +539,7 @@ html, body {
 }
 
 @media (max-width: 560px) {
+  #game-canvas { height: clamp(390px, 59svh, 580px); }
   .control-deck {
     flex-wrap: wrap;
   }

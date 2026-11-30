@@ -7,8 +7,8 @@ import {
   MARY_RING,
   STACKER_MULTIPLIERS,
   drawSymbolIcon,
-} from './config.js?v=14';
-import { audio } from './audio.js?v=14';
+} from './config.js';
+import { audio } from './audio.js';
 
 /**
  * 中央液晶大屏渲染与状态控制（高还原参考图一主界面 & 参考图二叠叠乐界面 & 小玛丽界面）
