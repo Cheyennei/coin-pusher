@@ -1381,9 +1381,10 @@ export class PusherPhysics {
     const targetY = mid + Math.sin(this.pusherTime * 1.1) * amp;
     const pusherDeltaY = targetY - this.prevPusherY;
 
-    // 2. 分子步执行三维叠币物理（移动端采用 2×4 轻量约束，在保证推力手感与桌面一致的同时节省 ~35% CPU）
-    const sub = 2;
-    const iters = compact ? 4 : 6;
+    // 2. 分子步执行三维叠币物理（移动端与云端采用 2×4 轻量约束；爆大奖极端堆币 >360 枚时自适应切至 1×5 防单步雪崩）
+    const heavyPile = compact && this.coins.length > 360;
+    const sub = heavyPile ? 1 : 2;
+    const iters = heavyPile ? 5 : (compact ? 4 : 6);
     for (let s = 0; s < sub; s++) {
       this.pusherY = this.prevPusherY + pusherDeltaY * (s + 1) / sub;
       this.stepPhysics(dt / sub, pusherDeltaY / sub, iters);

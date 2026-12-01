@@ -15,7 +15,7 @@ function connectWS(url) {
       if (waiters.length) waiters.shift()(item);
       else queue.push(item);
     });
-    ws.nextMsg = (predicate, timeoutMs = 4000) => new Promise((res, rej) => {
+    ws.nextMsg = (predicate, timeoutMs = 5000) => new Promise((res, rej) => {
       const timer = setTimeout(() => rej(new Error('WS message timeout')), timeoutMs);
       const check = () => {
         while (queue.length) {
@@ -42,8 +42,9 @@ function connectWS(url) {
   });
 }
 
-test('cloud authoritative arcade streams compact binary delta frames, blocks unauthorized cmds, and broadcasts jackpots', async () => {
+test('multi-core cloud arcade streams binary delta frames, blocks unauthorized cmds, and broadcasts jackpots', async () => {
   const app = createCloudServer({ host: '127.0.0.1', port: 0 });
+  await app.ready;
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
   const wsUrl = `ws://127.0.0.1:${port}/ws`;
@@ -57,7 +58,6 @@ test('cloud authoritative arcade streams compact binary delta frames, blocks una
     const w1 = await ws1.nextMsg((m) => !m._bin && m.type === 'welcome');
     assert.equal(w1.cloud, true);
     assert.equal(w1.machines.length, 3);
-    // 紧随 welcome 后会收到 1 号机静态币槽二进制帧 (0x02)，含 200 枚实体币
     const trayInit = await ws1.nextMsg((m) => m._bin && m.view.getUint8(0) === 0x02 && m.view.getUint8(1) === 0);
     assert.equal(trayInit.view.getUint16(6, true), 200);
 
@@ -73,21 +73,21 @@ test('cloud authoritative arcade streams compact binary delta frames, blocks una
     const seat1 = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
     assert.equal(seat1.seat, 0);
 
-    // 游客 2 未坐 1 号机，越权发送投币指令应被服务端拒绝
+    // 游客 2 未坐 1 号机，越权投币应被拦截
     ws2.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'drop' }));
-    await new Promise((r) => setTimeout(r, 120));
-    assert.equal(app.arcade.units[0].totalInserted, 0, 'spectator must not operate occupied machine');
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(app.arcade.unitCache[0].totalInserted, 0, 'spectator must not operate occupied machine');
 
-    // 游客 1 投币 + 锁雨刷，验证游客 2 实时收到同步状态（JSON meta 投币=1 + 二进制帧雨刷锁定且增量体积极小）
+    // 游客 1 投币 + 锁雨刷，游客 2 实时同步
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'drop' }));
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'wiper' }));
 
     let seenDropOnP2 = false;
     let seenWiperLockOnP2 = false;
     let deltaBytes = Infinity;
-    const deadline = Date.now() + 2500;
+    const deadline = Date.now() + 3000;
     while (Date.now() < deadline && (!seenDropOnP2 || !seenWiperLockOnP2)) {
-      const msg = await ws2.nextMsg(null, 1000);
+      const msg = await ws2.nextMsg(null, 1200);
       if (msg._bin && msg.view.getUint8(0) === 0x01 && msg.view.getUint8(1) === 0) {
         if (msg.view.getUint8(3) === 1) seenWiperLockOnP2 = true;
         if (msg.view.getUint8(2) === 0) deltaBytes = Math.min(deltaBytes, msg.buf.byteLength);
@@ -99,21 +99,20 @@ test('cloud authoritative arcade streams compact binary delta frames, blocks una
     assert.equal(seenDropOnP2, true, 'spectator should see player 1 coin drop in real time');
     assert.equal(seenWiperLockOnP2, true, 'spectator should see player 1 wiper lock in binary frame');
     assert.ok(deltaBytes < 3000, `binary delta frame should stay compact (<3KB), got ${deltaBytes}B`);
-    assert.equal(app.arcade.units[0].pusher.trayCount, 199);
+    assert.equal(app.arcade.unitCache[0].trayCount, 199);
 
-    // 触发大奖并校验全厅播报机制
+    // 触发大奖并通过 Worker 并行快进验证全厅播报
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'debug', payload: { act: 'jp1' } }));
-    await new Promise((r) => setTimeout(r, 100));
-    for (let i = 0; i < 240; i++) app.arcade.units[0].step(1 / 40);
-    app.arcade.broadcastAll();
-    const annTick = await ws2.nextMsg((m) => !m._bin && m.type === 'cloud_tick' && Array.isArray(m.ann) && m.ann.length > 0, 2000);
+    await new Promise((r) => setTimeout(r, 120));
+    await app.arcade.fastStepUnit(0, 240, 1 / 40);
+    const annTick = await ws2.nextMsg((m) => !m._bin && m.type === 'cloud_tick' && Array.isArray(m.ann) && m.ann.length > 0, 2500);
     assert.match(annTick.ann[0].text, /1 号机/);
 
-    // 游客 1 离座后状态保留
+    // 离座后状态完整保留
     ws1.send(JSON.stringify({ type: 'stand' }));
     const stood = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
     assert.equal(stood.seat, null);
-    assert.ok(app.arcade.units[0].totalInserted >= 1);
+    assert.ok(app.arcade.unitCache[0].totalInserted >= 1);
   } finally {
     ws1?.close();
     ws2?.close();
@@ -121,20 +120,37 @@ test('cloud authoritative arcade streams compact binary delta frames, blocks una
   }
 });
 
-test('cloud server 3-machine 40Hz physics CPU budget stays lightweight under load', () => {
+test('multi-core workers execute 3 machines in parallel without blocking main event loop', async () => {
   const app = createCloudServer({ host: '127.0.0.1', port: 0 });
+  await app.ready;
   try {
-    for (const u of app.arcade.units) {
-      for (let k = 0; k < 5; k++) u.handleCommand('drop');
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 5; k++) {
+        app.arcade.workers[i].postMessage({ type: 'cmd', action: 'drop' });
+      }
     }
-    const t0 = performance.now();
-    for (let f = 0; f < 40; f++) {
-      for (const u of app.arcade.units) u.step(1 / 40);
-    }
-    const elapsedMs = performance.now() - t0;
-    console.log(`[Cloud CPU Benchmark] 3 active machines x 40Hz (1s sim) took ${elapsedMs.toFixed(1)} ms (${(elapsedMs / 10).toFixed(1)}% of 1 core)`);
-    assert.ok(elapsedMs < 500, `Expected 1s sim of 3 machines to stay under 500ms, got ${elapsedMs.toFixed(1)}ms`);
+    await new Promise((r) => setTimeout(r, 60));
+
+    // 在主线程监测事件循环阻塞延迟，同时 3 个 Worker 满载并行跑 40Hz (1s)
+    let maxLoopLag = 0;
+    let lastTick = performance.now();
+    const monitor = setInterval(() => {
+      const now = performance.now();
+      const lag = Math.max(0, now - lastTick - 10);
+      if (lag > maxLoopLag) maxLoopLag = lag;
+      lastTick = now;
+    }, 10);
+
+    const wallStart = performance.now();
+    const workerTimes = await Promise.all([0, 1, 2].map((i) => app.arcade.fastStepUnit(i, 40, 1 / 40)));
+    const wallMs = performance.now() - wallStart;
+    clearInterval(monitor);
+
+    const sumCpuMs = workerTimes.reduce((a, b) => a + b, 0);
+    console.log(`[Multi-Core Parallel Benchmark] wall=${wallMs.toFixed(1)}ms, sumWorkerCPU=${sumCpuMs.toFixed(1)}ms, speedup=${(sumCpuMs / Math.max(1, wallMs)).toFixed(2)}x, mainLoopMaxLag=${maxLoopLag.toFixed(1)}ms`);
+    assert.ok(wallMs < 350, `3 parallel workers 1s sim wall clock should be < 350ms, got ${wallMs.toFixed(1)}ms`);
+    assert.ok(maxLoopLag < 60, `main thread event loop must remain unblocked, got ${maxLoopLag.toFixed(1)}ms lag`);
   } finally {
-    app.close();
+    await app.close();
   }
 });
