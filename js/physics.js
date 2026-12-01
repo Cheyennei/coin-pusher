@@ -1117,7 +1117,7 @@ export class PusherPhysics {
     }
   }
 
-  update(dt) {
+  update(dt, compact = false) {
     this.releaseLandings();
     // 1. 长方形推板前后平滑往复运动（最里端保留约 3 行硬币）
     const rate = 2*Math.PI/3.7;
@@ -1132,8 +1132,11 @@ export class PusherPhysics {
     if (this.coins.length || this.deck) {
       this.deck ??= new RigidDeck(this, CABINET);
       // Accumulate elapsed time, so a heavy bed still travels the full stroke.
+      // 云端 Worker / 移动端（compact=true）固定采用 30Hz/24Hz 步进，消除 <=200 枚时 60Hz 求解占满单核导致慢动作的问题
       const count = this.coins.length;
-      const step = count > 440 ? 1/24 : count > 300 ? 1/30 : count > 200 ? 1/40 : 1/60;
+      const step = compact
+        ? (count > 300 ? 1/24 : 1/30)
+        : (count > 440 ? 1/24 : count > 300 ? 1/30 : count > 200 ? 1/40 : 1/60);
       this.deckRemainder = (this.deckRemainder || 0) + dt;
       while (this.deckRemainder >= step - 1e-9 && step > 0) {
         this.deckRemainder = Math.max(0,this.deckRemainder-step);

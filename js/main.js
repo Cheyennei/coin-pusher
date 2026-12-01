@@ -2,7 +2,7 @@ import { ArcadeHall } from './hall.js?v=contact2';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js?v=ledger1';
 import { MachineView } from './scene.js?v=contact2';
 import { audio } from './audio.js?v=3d34';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=contact2';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=jp2';
 import { CenterScreen } from './screen.js?v=jp1';
 
 // JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）

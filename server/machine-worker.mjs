@@ -677,10 +677,10 @@ unit.saveState(true);
 // 初始化完成：立刻推送全量快照给主线程缓存
 unit.emitFull(null);
 
-// 40Hz 独立物理循环 + 单次 18ms 时间预算保护（彻底杜绝追帧死亡螺旋）
+// 30Hz 独立物理循环（与云端 Rapier 30Hz 步进 1:1 对齐，避免单帧双次求解，并保留余量 acc 保证 1.0x 真实流速不慢动作）
 let lastPhysicsAt = Date.now();
 let acc = 0;
-const STEP = 1 / 40;
+const STEP = 1 / 30;
 const physicsTimer = setInterval(() => {
   const now = Date.now();
   if (!unit.isAwake(now)) {
@@ -688,22 +688,21 @@ const physicsTimer = setInterval(() => {
     acc = 0;
     return;
   }
-  const dt = Math.min(0.08, Math.max(0, (now - lastPhysicsAt) / 1000));
+  const dt = Math.min(0.1, Math.max(0, (now - lastPhysicsAt) / 1000));
   lastPhysicsAt = now;
-  acc += dt;
+  acc = Math.min(0.12, acc + dt);
   const start = performance.now();
   let steps = 0;
   while (acc >= STEP && steps < 2) {
     unit.step(STEP);
     acc -= STEP;
     steps++;
-    if (performance.now() - start >= 18) {
-      // 超出单帧预算时丢弃多余积压，优先把控制权交回事件循环确保消息与广播零阻塞
-      acc = 0;
+    if (performance.now() - start >= 28) {
+      // 超出单次预算时仅让出事件循环、保留 acc 余量在下一次补齐，绝不无故丢弃时间导致慢动作
       break;
     }
   }
-}, 24);
+}, 16);
 
 // 15Hz 增量编码并零拷贝回传主线程
 const emitTimer = setInterval(() => {

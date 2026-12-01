@@ -164,6 +164,10 @@
      - `ALL`：`0.01%` + 每 100 币 `+0.008%`，上限 `1.5%`（9 格随机同普通图案，不叠加魔术师连线）。
    - `CenterScreen.rollBalancedGrid()` 通过 `callbacks.getJackpots()` 实时读取 `JackpotBank`（云端）或本地 `jackpots`（单机），开出哪一档仅重置该档奖池与概率，其余档位继续上涨；新增 `tests/jackpot-odds.test.mjs`。
 
+20. **修复云端 Rapier 步频错配与慢动作丢时 Bug（`v=jp2`）**
+   - `PusherPhysics.update(dt, compact)` 在 `compact=true`（云端 Worker 与手机端）下固定采用 `30Hz`（`>300` 枚降为 `24Hz`）步进，避免盘面 `≤200` 枚时退回 `60Hz` 导致单帧双次 Rapier 求解吃满阿里云单核（165 枚 1s CPU 耗时由 `326.7ms` 降至 `104.5ms`）。
+   - `server/machine-worker.mjs` 将物理主循环 `STEP` 同步对齐至 `1/30`（`setInterval(..., 16)`），移除单次 `≥18ms` 即 `acc = 0` 强制丢弃剩余时间的逻辑（改为放宽至 `28ms` 仅 `break` 保留 `acc` 余量在下帧追平），彻底解决线上整体 0.5×~0.7× 慢动作问题，恢复 `1.0×` 实时流速。
+
 ## 5. 多 AI 协作约定与避坑指南
 
 1. **ES Module 版本查询串必须全局一致**：本项目无打包器，靠 `?v=xxx` 刷新浏览器缓存。修改模块后，**必须确保所有文件对同一模块（尤其是单例 `audio.js`、`config.js`、`hall-world.js`）使用相同的 `?v=`**，否则会产生双份状态/静音失效。
