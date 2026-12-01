@@ -1,7 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js?v=3d34';
-import { buildCabinet, decal } from './cabinet.js?v=mobile3';
-import { paintLanes, paintShield } from './cabinet-art.js?v=3d34';
+import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js?v=ledger1';
+import { buildCabinet, decal } from './cabinet.js?v=contact2';
+import { paintLanes, paintShield } from './cabinet-art.js?v=out1';
 import { canvasTexture, studioReflections } from './cabinet-textures.js?v=3d34';
 
 function display(width, height, scale = 2) {
@@ -82,8 +82,7 @@ function buildBasket(parent, pusher, compact) {
   return {
     group,
     /** 每帧更新：筐里币数变化时重画前脸灯牌 */
-    update() {
-      const n = pusher.basketCoins.length;
+    update(n = pusher.basketCoins.length) {
       if (n === last) return;
       last = n;
       const c = plateCtx.getContext('2d');
@@ -104,12 +103,38 @@ function buildBasket(parent, pusher, compact) {
 let sharedCoinVisual = null;
 function getCoinVisual(thickness, compact) {
   if (sharedCoinVisual) return sharedCoinVisual;
-  const geometry = new T.CylinderGeometry(BOARD_COIN_RADIUS, BOARD_COIN_RADIUS, thickness, compact ? 12 : 24);
+  const segments = compact ? 20 : 32;
+  const geometry = new T.CylinderGeometry(BOARD_COIN_RADIUS, BOARD_COIN_RADIUS, thickness, segments, 3);
+  const pos = geometry.attributes.position, normals = geometry.attributes.normal;
+  const shoulder = .65; // same bevel as the rounded physical cylinder, in cabinet units
+  const ringSize = segments+1;
+  for (let i=0; i<pos.count; i++) {
+    const ring = Math.floor(i/ringSize);
+    const cap = ring >= 4;
+    const end = cap || ring === 0 || ring === 3;
+    const scale = end ? (BOARD_COIN_RADIUS-shoulder)/BOARD_COIN_RADIUS : 1;
+    const y = end ? pos.getY(i) : Math.sign(pos.getY(i))*(thickness/2-shoulder);
+    pos.setXYZ(i,pos.getX(i)*scale,y,pos.getZ(i)*scale);
+    if (!cap && end) normals.setXYZ(i,normals.getX(i)*.7071,Math.sign(y)*.7071,normals.getZ(i)*.7071);
+  }
   const stamp = new T.TextureLoader().load(new URL('../assets/token-face.webp', import.meta.url).href);
   stamp.colorSpace = T.SRGBColorSpace;
   stamp.anisotropy = 4;
-  const edge = new T.MeshStandardMaterial({ color: 0xd2d4d2, metalness: .8, roughness: .25 });
-  const face = new T.MeshStandardMaterial({ map: stamp, bumpMap: compact ? null : stamp, bumpScale: .32, metalness: .81, roughness: .28 });
+  // The dark waist and narrow milled ridges make layered edges readable even
+  // on the mobile renderer where shadow maps and bump sampling are disabled.
+  const {ctx,texture: milling} = canvasTexture(512,32);
+  const bands = ctx.createLinearGradient(0,0,0,32);
+  for (const [at,color] of [[0,'#fbf7e9'],[.18,'#dfd7c6'],[.42,'#a7a298'],[.8,'#aba59a'],[1,'#f3ead7']]) {
+    bands.addColorStop(at,color);
+  }
+  ctx.fillStyle=bands; ctx.fillRect(0,0,512,32);
+  for (let x=0;x<512;x+=8) {
+    ctx.fillStyle='rgba(60,49,37,.38)'; ctx.fillRect(x,7,2,18);
+    ctx.fillStyle='rgba(255,250,230,.32)'; ctx.fillRect(x+2,7,1,18);
+  }
+  milling.needsUpdate=true;
+  const edge = new T.MeshStandardMaterial({ map:milling, metalness:.74, roughness:.32 });
+  const face = new T.MeshStandardMaterial({ map: stamp, bumpMap: compact ? null : stamp, bumpScale: .28, metalness: compact ? .48 : .68, roughness: .32 });
   sharedCoinVisual = { geometry, materials: [edge, face, face] };
   return sharedCoinVisual;
 }
@@ -123,7 +148,7 @@ class CoinMeshes {
     this.geometry = shared.geometry;
     this.materials = shared.materials;
     this.pose = new T.Object3D();
-    this.gold = new T.Color(0xf1eeeb);
+    this.gold = new T.Color(0xe8cb96);
     this.silver = new T.Color(0xd0e4fa);
     this.resize(initialCap);
   }
@@ -147,9 +172,10 @@ class CoinMeshes {
     this.count = 0;
   }
 
-  add(x, height, depth, tiltX, spin, tiltZ, silver) {
+  add(x, height, depth, tiltX, spin, tiltZ, silver, orientation) {
     this.pose.position.set(x, height, depth);
-    this.pose.rotation.set(tiltX, spin, tiltZ);
+    if (orientation) this.pose.quaternion.set(orientation.x, orientation.y, orientation.z, orientation.w);
+    else this.pose.rotation.set(tiltX, spin, tiltZ);
     this.pose.updateMatrix();
     this.mesh.setMatrixAt(this.count, this.pose.matrix);
     this.mesh.setColorAt(this.count++, silver ? this.silver : this.gold);
@@ -203,7 +229,7 @@ class UnitView {
       totalCollected,
       spinQueue,
       payoutQueue: board.payoutQueue,
-      outSymbols: board.currentOutSymbols,
+      outSymbols: board.currentOutSymbols, outPhase: board.outPhase,
     });
     lcd.ctx.restore();
     lcd.texture.needsUpdate=true;
@@ -213,8 +239,9 @@ class UnitView {
     const lanesKey = hasFlash
       ? `F:${board.holeFlash.map(f => (f * 20 | 0)).join(',')}`
       : `${board.allHolesActive ? 1 : 0}|${board.litSlots.join(',')}|${board.currentOutSymbols.join(',')}`;
-    if (lanesKey !== this.lastLanesKey) {
-      this.lastLanesKey = lanesKey;
+    const laneState = lanesKey + '|' + board.outPhase;
+    if (laneState !== this.lastLanesKey) {
+      this.lastLanesKey = laneState;
       lanes.ctx.fillStyle='#393238';
       lanes.ctx.fillRect(0,0,lanes.width,lanes.height);
       lanes.ctx.save();
@@ -244,8 +271,15 @@ class UnitView {
   render(now, displayInterval, updateInterval) {
     if (now - this.lastRender < updateInterval) return;
     this.lastRender = now;
-    const {board:b,pusher:p} = this.unit;
-    if (now-this.lastDisplay >= displayInterval) {
+    const {board:b,pusher:p, machineAwake: awake} = this.unit;
+    const powerChanged = awake !== this.lastPower;
+    if (powerChanged) {
+      this.lastPower = awake;
+      for (const panel of this.parts.powerPanels) panel.material.color.setScalar(awake ? 1 : .15);
+      this.parts.lampStrip.material.emissiveIntensity = awake ? .85 : 0;
+      this.parts.shieldGlow.visible = awake;
+    }
+    if (powerChanged || (awake && now-this.lastDisplay >= displayInterval)) {
       this.updateDisplays();
       this.lastDisplay=now;
     }
@@ -253,8 +287,12 @@ class UnitView {
     this.parts.plate.position.z=p.pusherY;
     this.parts.shieldGlow.material.opacity = b.spinFlash > 0 ? .94 : .36 + .22 * Math.sin(b.ledPhase*8);
     this.parts.shield.position.x=b.spinX-L.W/2;
-    this.parts.outletIndicator.emissiveIntensity = p.fallingCoins.length ? 2.5 : .18;
-    this.basket.update();
+    this.parts.outletIndicator.emissiveIntensity = !awake ? 0 : p.fallingCoins.length ? 2.5 : .18;
+    const hall = this.unit.game.hall;
+    const wallet = hall?.network?.wallet;
+    const mine = wallet && hall.seatIndex === this.unit.index;
+    const basketCount = mine ? wallet.basket : p.basketCoins.length;
+    this.basket.update(basketCount);
 
     // 1) 动态硬币（钉板、推盘、入井、出币落下、投币拾取动画）
     const coins=this.coins;
@@ -266,7 +304,7 @@ class UnitView {
     for (const c of p.coins) {
       const entryTilt = c.entryHeight ? Math.PI / 2 * T.MathUtils.clamp(
         (c.z - p.PUSHER_Z) / (c.entryHeight - p.PUSHER_Z), 0, 1) : 0;
-      coins.add(c.x, c.z + p.H / 2, c.y, Math.min(entryTilt,Math.asin(Math.min(1,(c.clearance ?? 0)/p.R))), c.rot, c.tiltY, c.tint === 'silver');
+      coins.add(c.x, c.z + p.H / 2, c.y, Math.min(entryTilt,Math.asin(Math.min(1,(c.clearance ?? 0)/p.R))), c.rot, c.tiltY, c.tint === 'silver', c.q);
     }
     for (const c of p.intakeCoins) coins.add(c.x,c.z,c.y,c.tiltX,c.rot,c.tiltY,c.tint==='silver');
     for (const c of p.fallingCoins) coins.add(c.x,c.z,c.y,c.tiltX,c.rot,c.tiltY,c.tint==='silver');
@@ -280,11 +318,11 @@ class UnitView {
     for (let i = 0; i < p.trayCoins.length; i++) {
       if (p.trayCoins[i].slide) { sliding = true; break; }
     }
-    const staticKey = `${p.trayRevision}:${p.trayCoins.length}:${p.basketCoins.length}`;
+    const staticKey = `${p.trayRevision}:${p.trayCoins.length}:${basketCount}`;
     if (sliding || staticKey !== this.lastStaticKey) {
       this.lastStaticKey = staticKey;
       const sc = this.staticCoins;
-      sc.begin(p.trayCoins.length + p.basketCoins.length);
+      sc.begin(p.trayCoins.length + basketCount);
       for (const c of p.trayCoins) {
         let { x, y, z } = c;
         if (c.slide) {
@@ -297,8 +335,16 @@ class UnitView {
         }
         sc.add(x, CABINET.trayFloor + z + p.H / 2, y, 0, c.rot, 0, c.tint === 'silver');
       }
-      for (const c of p.basketCoins) {
-        sc.add(c.x+CABINET.basketOffsetX, c.z+p.H/2, c.y, 0, c.rot, 0, c.tint==='silver');
+      if (mine) {
+        const layout = p.basketLayout();
+        for (let i = 0; i < basketCount; i++) {
+          const c = p.basketPosition(i, layout);
+          sc.add(c.x + CABINET.basketOffsetX, c.z + p.H / 2, c.y, 0, i * 2.399, 0, i % 7 === 0);
+        }
+      } else {
+        for (const c of p.basketCoins) {
+          sc.add(c.x+CABINET.basketOffsetX, c.z+p.H/2, c.y, 0, c.rot, 0, c.tint==='silver');
+        }
       }
       sc.end();
     }
@@ -336,6 +382,10 @@ export class MachineView {
     const rim = new T.DirectionalLight(0xc2ebff, this.compact ? 1.55 : 1.35);
     rim.position.set(520, 620, -180);
     this.scene.add(rim);
+    // Lamps inside the cabinet can illuminate the bed beneath the marquee.
+    // Only the seated cabinet needs near-field highlights on individual coins.
+    this.bedLamps = [new T.PointLight(0xffe7ad,135000,640), new T.PointLight(0xe5eeff,70000,550)];
+    this.scene.add(...this.bedLamps);
     const floor = new T.Mesh(new T.PlaneGeometry(12000, 12000), new T.MeshStandardMaterial({ color: 0x132629, roughness: .88 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = CABINET.pedestalBottom - 14;
@@ -376,11 +426,23 @@ export class MachineView {
     this.unitX = this.activeView.unit.x;
     this.activeView.lastDisplay = -Infinity;
     this.activeView.lastRender = -Infinity;
+    this.bedLamps[0].position.set(this.unitX-150,235,45);
+    this.bedLamps[1].position.set(this.unitX+175,205,310);
   }
 
   /** 游戏厅漫游时三台机器全部可见；入座游玩时只显示当前这一台，画面与单机时完全一致 */
   setHallMode(isHall) {
-    for (const uv of this.unitViews) uv.group.visible = isHall || uv === this.activeView;
+    for (const lamp of this.bedLamps) lamp.visible = !isHall;
+    for (const uv of this.unitViews) {
+      uv.group.visible = isHall || uv === this.activeView;
+      // The close-up reflection bands are too thin to sample consistently in motion at lobby distance.
+      uv.parts.reflection.visible = !isHall;
+    }
+    const background = isHall ? 0x1b1826 : 0x0c191c;
+    this.scene.background.setHex(background);
+    this.scene.fog.color.setHex(background);
+    this.scene.fog.near = isHall ? 5100 : 2600;
+    this.scene.fog.far = isHall ? 10900 : 6800;
     if (this.compact) return;
     const key = this.key;
     if (isHall) {
@@ -553,6 +615,7 @@ export class MachineView {
         : (this.compact ? 1000 / 20 : 1000 / 30);
       uv.render(now, displayInterval, this.compact && inHall ? 66 : 0);
     }
+    for (const lamp of this.bedLamps) lamp.visible = !inHall && this.activeView.unit.machineAwake;
     this.renderer.render(this.scene, inHall ? hall.camera : this.camera);
   }
 }

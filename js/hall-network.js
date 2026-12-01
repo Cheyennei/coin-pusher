@@ -1,8 +1,12 @@
-import { makeAvatar } from './hall-world.js?v=lobby1';
+import { prepareDeckPhysics } from './rigid-deck.js?v=contact2';
+import { makeAvatar } from './hall-world.js?v=chat1';
+import { PlayHistory } from './play-history.js?v=ledger1';
+import { HallChat } from './hall-chat.js?v=chat1';
 
 const colors = [0xb64c39, 0x3e86a1, 0x5c9475, 0x9263a2, 0xbe8536, 0x4671bb];
 const jacket = id => colors[(id - 1) % colors.length];
 const storageKey = 'magic-circus-guest-v1';
+const accountStorageKey = 'magic-circus-account-v1';
 
 function endpoint() {
   const configured = document.querySelector('meta[name="hall-server"]').content.trim();
@@ -14,7 +18,9 @@ function endpoint() {
 export class HallNetwork {
   constructor(hall) {
     this.hall = hall;
+    this.playHistory = new PlayHistory(this);
     this.remotes = new Map();
+    this.chat = new HallChat(this);
     this.status = document.getElementById('hall-network');
     this.soloButton = document.getElementById('hall-solo');
     this.soloButton.onclick = () => this.enterSolo();
@@ -26,22 +32,67 @@ export class HallNetwork {
     this.token = '';
     this.instance = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     try { this.token = sessionStorage.getItem(storageKey) || ''; } catch {}
+    this.wallet = null;
+    this.login = null;
+    this.loginDialog = document.getElementById('login-dialog');
+    this.loginForm = document.getElementById('login-form');
+    this.loginStatus = document.getElementById('login-status');
+    this.loginButton = document.getElementById('btn-login');
+    this.legacyButton = document.getElementById('btn-legacy-login');
+    this.latencyLabels = document.querySelectorAll('[data-latency]');
+    this.seq = 0;
+    try { this.accountKey = localStorage.getItem(accountStorageKey) || ''; } catch {}
+    this.legacyButton.hidden = !/^[0-9a-f]{64}$/.test(this.accountKey);
+    this.loginForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const input = this.loginForm.elements;
+      this.login = { name: input.namedItem('name').value.trim(), code: input.namedItem('code').value.trim() };
+      this.connect();
+    });
+    this.legacyButton.onclick = () => {
+      this.login = { accountKey: this.accountKey };
+      this.connect();
+    };
     window.addEventListener('pagehide', () => this.stop());
     window.addEventListener('pageshow', event => {
-      if (event.persisted && !this.solo) this.connect();
+      if (event.persisted && this.login && !this.solo) this.connect();
     });
     if (new URLSearchParams(location.search).has('solo')) this.enterSolo();
-    else this.connect();
+    else this.showLogin();
+  }
+
+  showLogin(error = '') {
+    this.status.textContent = '请登录';
+    this.loginStatus.textContent = error;
+    this.loginButton.disabled = this.legacyButton.disabled = false;
+    if (!this.loginDialog.open) this.loginDialog.showModal();
+  }
+
+  setLatency(value) {
+    for (const label of this.latencyLabels) {
+      label.textContent = value === null ? '延时 —' : `延时 ${value} ms`;
+    }
+  }
+
+  ping() {
+    if (this.pingSentAt && performance.now() - this.pingSentAt > 3000) this.setLatency(null);
+    if (this.send({ type: 'ping', seq: ++this.seq })) this.pingSentAt = performance.now();
   }
 
   connect() {
+    if (this.socket || !this.login) return;
     this.status.textContent = '正在连接云端游戏厅…';
+    this.loginStatus.textContent = '正在连接…';
+    this.loginButton.disabled = this.legacyButton.disabled = true;
     let ws;
-    try { ws = new WebSocket(endpoint()); } catch { this.retry(); return; }
+    try { ws = new WebSocket(endpoint()); } catch { this.showLogin('暂时连不上游戏厅，请重试'); return; }
     ws.binaryType = 'arraybuffer';
     this.socket = ws;
     const timeout = setTimeout(() => ws.close(), 7000);
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'join', token: this.token, instance: this.instance }));
+    ws.onopen = () => {
+      const auth = this.login.accountKey ? this.login : { login: this.login };
+      ws.send(JSON.stringify({ type: 'join', token: this.token, instance: this.instance, ...auth }));
+    };
     ws.onmessage = event => {
       if (ws !== this.socket) return;
       if (event.data instanceof ArrayBuffer) {
@@ -51,10 +102,28 @@ export class HallNetwork {
       const msg = JSON.parse(event.data);
       const h = this.hall;
       const game = h.game;
-      if (msg.type === 'welcome') {
+      if (msg.type === 'login_error') {
+        this.login = null;
+        this.stop();
+        this.showLogin(msg.text);
+      } else if (msg.type === 'pong') {
+        if (msg.seq === this.seq && this.pingSentAt) {
+          this.setLatency(Math.round(performance.now() - this.pingSentAt));
+          this.pingSentAt = null;
+        }
+      } else if (msg.type === 'welcome') {
         clearTimeout(timeout);
         this.ready = true;
+        this.reconnecting = false;
+        this.accountName = msg.account;
+        this.loginForm.elements.code.value = '';
+        this.loginDialog.close();
+        this.ping();
+        this.pingTimer = setInterval(() => this.ping(), 3200);
         this.cloud = Boolean(msg.cloud);
+        this.playHistory.setAvailable(this.cloud);
+        this.allowDebug = Boolean(msg.allowDebug);
+        this.wallet = msg.wallet ?? null;
         this.pending = false;
         this.delay = 500;
         this.id = msg.self.id;
@@ -64,14 +133,14 @@ export class HallNetwork {
         h.player.position.set(msg.self.x, 0, msg.self.z);
         h.player.rotation.y = msg.self.yaw;
         h.world.avatar.setJacket(jacket(this.id));
-        if (typeof msg.cardCoins === 'number') {
-          h.cardCoins = msg.cardCoins;
-          h.updateWallet();
-        }
+        if (this.wallet) h.cardCoins = this.wallet.balance;
+        else if (typeof msg.cardCoins === 'number') h.cardCoins = msg.cardCoins;
+        h.updateWallet();
         this.lastPose = null;
         if (this.cloud && Array.isArray(msg.machines)) {
           game.applyCloudMachines(msg.machines, true);
         }
+        this.chat.connect(msg);
         this.snapshot(msg.players);
         if (msg.self.seat !== null) h.sit(msg.self.seat);
         game.updateCloudUI?.();
@@ -86,6 +155,23 @@ export class HallNetwork {
       } else if (msg.type === 'seat') {
         this.pending = false;
         if (msg.seat !== null && h.mode === 'walking') h.sit(msg.seat);
+      } else if (msg.type === 'wallet') {
+        this.wallet = msg.wallet;
+        h.cardCoins = this.wallet.balance;
+        h.updateWallet();
+      } else if (msg.type === 'chat_message') {
+        this.chat.receive(msg);
+      } else if (msg.type === 'chat_sent' || msg.type === 'chat_error') {
+        this.chat.onResult(msg);
+      } else if (msg.type === 'play_history' || msg.type === 'play_rewards') {
+        this.playHistory.receive(msg);
+      } else if (msg.type === 'drop_unfunded') {
+        game.onUnfundedDrop(msg.unit);
+      } else if (msg.type === 'withdrawn') {
+        h.showCounterStatus(`已取出 ${msg.amount} 枚代币，可前往机台投币`);
+      } else if (msg.type === 'service_error') {
+        h.showCounterStatus(msg.text);
+        h.refreshDepositButton();
       } else if (msg.type === 'basket_drained') {
         h.onCloudBasketDrained?.(msg.amount, msg.cardCoins);
       } else if (msg.type === 'correct') {
@@ -96,12 +182,15 @@ export class HallNetwork {
     ws.onclose = () => {
       clearTimeout(timeout);
       if (this.socket !== ws) return;
+      const reconnecting = this.ready || this.reconnecting;
       this.stop();
-      this.retry();
+      if (reconnecting) this.retry();
+      else this.showLogin('暂时连不上游戏厅，请重试');
     };
   }
 
   retry() {
+    this.reconnecting = true;
     this.status.textContent = '云端未连接 · 正在重试';
     this.soloButton.hidden = false;
     this.retryTimer = setTimeout(() => this.connect(), this.delay);
@@ -110,9 +199,17 @@ export class HallNetwork {
 
   stop() {
     clearTimeout(this.retryTimer);
+    clearInterval(this.pingTimer);
+    this.reconnecting = false;
+    this.pingSentAt = null;
+    this.setLatency(null);
     const ws = this.socket;
     this.socket = null;
     this.ready = this.pending = this.cloud = false;
+    this.playHistory.setAvailable(false);
+    this.chat.disconnect();
+    this.wallet = null;
+    this.hall.closeServiceDialogs?.();
     ws?.close();
     if (!this.solo && (this.hall.playing || this.hall.mode === 'sitting')) this.hall.standUp(false);
     for (const remote of this.remotes.values()) remote.avatar.root.removeFromParent();
@@ -120,9 +217,21 @@ export class HallNetwork {
     this.hall.game.updateCloudUI?.();
   }
 
-  enterSolo() {
+  async enterSolo() {
+    this.soloButton.disabled = true;
+    try {
+      await prepareDeckPhysics();
+    } catch {
+      this.status.textContent = '推盘物理加载失败，请重试';
+      this.soloButton.hidden = false;
+      return;
+    } finally {
+      this.soloButton.disabled = false;
+    }
     this.stop();
     this.solo = true;
+    this.login = null;
+    this.loginDialog.close();
     this.soloButton.hidden = true;
     this.status.textContent = '单人游戏（本地物理）';
     this.hall.game.updateCloudUI?.();
@@ -149,9 +258,10 @@ export class HallNetwork {
         this.remotes.delete(id);
       }
     }
+    this.chat.updatePlayers(players);
     const onlineCount = players.filter(p => p.online).length;
     const prefix = this.cloud ? '☁️ 云端实况 · ' : '';
-    const status = `${prefix}游客 ${this.id} · ${onlineCount} 人在线`;
+    const status = `${prefix}${this.accountName || `游客 ${this.id}`} · ${onlineCount} 人在线`;
     if (status !== this.status.textContent) this.status.textContent = status;
   }
 
@@ -179,6 +289,7 @@ export class HallNetwork {
 
   sendDrainBasket() {
     if (!this.cloud) return false;
+    this.move();
     return this.send({ type: 'drain_basket' });
   }
 

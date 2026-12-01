@@ -727,7 +727,7 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
 
 .hall-wallet b { color: #7dd3fc; font-family: monospace; font-size: 15px; }
 
-#deposit-dialog {
+:is(#deposit-dialog,#withdraw-dialog) {
   margin: auto;
   width: min(420px, 92vw);
   border: 2px solid #c1975e;
@@ -738,7 +738,7 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
   box-shadow: 0 24px 60px #000c;
 }
 
-#deposit-dialog::backdrop { background: #040d11c9; backdrop-filter: blur(3px); }
+:is(#deposit-dialog,#withdraw-dialog)::backdrop { background: #040d11c9; backdrop-filter: blur(3px); }
 #deposit-dialog h2 { margin: 0 0 12px; font-size: 17px; color: #ffd452; letter-spacing: .04em; }
 .deposit-close { position: absolute; top: 8px; right: 10px; }
 .deposit-close button {
@@ -926,4 +926,229 @@ body[data-spectating="1"] #btn-debug-toggle { display: none; }
   .cloud-switcher { top: 8px; left: 8px; gap: 4px; }
   .cloud-switcher .unit-tab { padding: 4px 8px; font-size: 11px; }
   .spectator-bar { flex-direction: column; align-items: stretch; text-align: center; }
+}
+
+/* Starlight Arcade lobby controls */
+.hall-heading {
+  top: 24px; left: 26px; gap: 13px;
+  padding: 9px 17px 9px 10px;
+  border: 1px solid #9570509c;
+  border-radius: 12px;
+  background: #171522ed;
+  box-shadow: 0 6px 18px #08071065;
+}
+.hall-star {
+  display: grid; place-items: center; width: 37px; height: 37px;
+  border: 1px solid #b98755; border-radius: 50%;
+  background: #2d2030; color: #f5cc97; font-size: 24px;
+}
+.hall-heading h1 { font-size: clamp(19px,2vw,25px); font-weight: 650; letter-spacing: .055em; }
+.hall-connection { color: #c7b4ad; font-size: 12px; margin-top: 3px; }
+.hall-controls, .hall-prompt, .hall-wallet {
+  background: #171522ed; border-color: #9976548f; border-radius: 12px;
+  box-shadow: 0 5px 16px #08071060;
+}
+.hall-wallet b { color: #f2d1a2; }
+body[data-location="hall"] .cloud-switcher .unit-tab {
+  background: #201b2ae8; border-color: #8e7386; color: #efe0d7; backdrop-filter: none;
+}
+body[data-location="hall"] .cloud-switcher .unit-tab.occupied { border-color: #69ae9a; }
+@media (pointer: coarse), (max-width: 640px) {
+  .hall-heading { top: 14px; left: 14px; gap: 8px; padding: 7px 10px 7px 7px; }
+  .hall-star { width: 30px; height: 30px; font-size: 20px; }
+  .hall-heading h1 { font-size: 17px; }
+  .hall-wallet {
+    top: 14px; right: 14px; bottom: auto; left: auto;
+    flex-direction: column; gap: 2px; padding: 6px 10px; font-size: 11px;
+  }
+  .hall-wallet b { font-size: 12px; }
+  #hall-pad { bottom: max(18px, env(safe-area-inset-bottom)); grid-template-columns: repeat(3,44px); }
+  #hall-pad button { height: 44px; border-color: #a68778; background: #211a2ae6; }
+  #hall-pad .pressed { background: #6d4e64; }
+  .hall-prompt { max-width: calc(100% - 170px); white-space: normal; text-align: center; }
+  body[data-location="hall"] .cloud-switcher {
+    bottom: max(116px, calc(env(safe-area-inset-bottom) + 114px));
+    right: 14px; left: 14px; justify-content: center;
+  }
+  body[data-location="hall"] .announce-bar { top: 79px; }
+}
+
+#hall-withdraw {
+  pointer-events: auto; color: #38251b; background: #f0c783;
+  border: 1px solid #ffdda6; border-radius: 6px; padding: 8px 13px;
+}
+#hall-withdraw kbd { font: inherit; }
+.withdraw-form {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin: 18px 0 4px;
+}
+.withdraw-form input {
+  flex: 1; min-width: 60px; width: 96px; padding: 8px 9px;
+  color: #e8f4f8; background: #071319; border: 1px solid #637e91; border-radius: 6px;
+}
+#withdraw-status { min-height: 1.3em; }
+:is(#carried-stat,#btn-refill,#btn-debug-toggle)[hidden] { display: none; }
+
+#login-dialog {
+  width: min(360px, calc(100% - 32px));
+  box-sizing: border-box;
+  margin: auto;
+  padding: 28px;
+  border: 1px solid #8d7056;
+  border-radius: 18px;
+  background: #201927;
+  color: #fff2df;
+  box-shadow: 0 20px 70px #080512a8;
+}
+#login-dialog::backdrop { background: #100818c9; backdrop-filter: blur(8px); }
+#login-title { margin: 0 0 20px; color: #ffdb9e; font-size: 26px; }
+#login-form { display: grid; gap: 12px; }
+#login-form label { display: grid; gap: 5px; font-size: .88rem; }
+#login-form input, #login-form button {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border: 1px solid #957e91;
+  border-radius: 8px;
+  background: #30263d;
+  color: #fff2df;
+  font: inherit;
+}
+#login-form input:focus-visible, #login-form button:focus-visible { outline: 2px solid #f5c684; }
+#login-form button { cursor: pointer; }
+#login-form button:disabled { cursor: wait; opacity: .6; }
+#login-form #btn-login { margin-top: 4px; border-color: #e5ae6e; background: #ffd194; color: #281a27; font-weight: 700; }
+#login-status { min-height: 1.25em; margin: 0; color: #ffcbad; font-size: .85rem; }
+.latency, #machine-power { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.latency { color: #bce8d7; }
+.machine-status {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+  font-size: 12px;
+}
+.machine-status span { background: #17141edb; color: #ecddc9; border-radius: 8px; padding: 5px 8px; }
+body[data-location="hall"] .machine-status { display: none; }
+
+.hall-connection { flex-wrap: wrap; }
+#hall-history { white-space: nowrap; }
+#play-history-dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100% - 24px));
+  max-height: 88svh;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid #8d7056;
+  border-radius: 16px;
+  background: #201927;
+  color: #fff2df;
+}
+#play-history-dialog::backdrop { background: #100818c9; backdrop-filter: blur(4px); }
+#play-history-dialog h2, #play-history-dialog h3 { color: #ffdb9e; margin: 0; }
+.history-header, .history-row-header, .history-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.history-header { margin-bottom: 16px; }
+#play-history-dialog button {
+  cursor: pointer;
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 1px solid #957e91;
+  border-radius: 7px;
+  background: #30263d;
+  color: #fff2df;
+  font: inherit;
+}
+#play-history-dialog button:disabled { opacity: .45; cursor: default; }
+.history-table { overflow-x: auto; margin: 6px 0 18px; }
+.history-table table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history-table th, .history-table td { padding: 6px 10px; text-align: right; border-bottom: 1px solid #533e55; }
+.history-table th:first-child { text-align: left; }
+.history-session { border-bottom: 1px solid #533e55; padding: 8px 0; }
+.history-session p { margin: 4px 0; }
+.history-muted { color: #d6c3cc; font-size: .875em; }
+.history-nav { margin-top: 12px; }
+.history-rewards { padding-left: 20px; }
+.history-rewards li { margin-block: 8px; }
+
+/* Hall and cabinet chat share the same compact composer. */
+.arcade-chat {
+  position: absolute;
+  z-index: 7;
+  right: 14px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: end;
+  gap: 7px;
+  width: min(340px, calc(100% - 28px));
+  color: #fff0e1;
+  pointer-events: none;
+}
+.arcade-chat[hidden], .arcade-chat [hidden] { display: none; }
+.arcade-chat button, .arcade-chat select, .arcade-chat input {
+  box-sizing: border-box;
+  border: 1px solid #a58583;
+  border-radius: 7px;
+  background: #2e2538;
+  color: #fff0e1;
+  font: inherit;
+}
+.arcade-chat button { padding: 6px 11px; cursor: pointer; }
+.arcade-chat button:disabled { opacity: .55; cursor: wait; }
+.arcade-chat :is(button, input, select):focus-visible { outline: 2px solid #f7cf90; outline-offset: 2px; }
+#chat-toggle { pointer-events: auto; min-height: 38px; color: #ffe0ad; background: #231a2c; }
+#chat-unread {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 10px;
+  background: #f3bd85;
+  color: #291d26;
+  font-size: 11px;
+  font-weight: 700;
+}
+#chat-panel {
+  pointer-events: auto;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #95715d;
+  border-radius: 12px;
+  background: #1c1726f2;
+  box-shadow: 0 6px 20px #0807107a;
+  font-size: 13px;
+}
+.chat-channel { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.chat-channel span { color: #e2cbc0; }
+.chat-channel select { width: 100%; min-height: 32px; padding: 4px 7px; }
+#chat-log {
+  box-sizing: border-box;
+  height: clamp(80px, 19vh, 158px);
+  margin: 8px 0;
+  padding: 0 6px 0 2px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+#chat-log:empty::before { content: '暂无消息'; color: #c6b5c4; }
+#chat-log li { margin-block: 0 9px; }
+#chat-log li > div { display: flex; align-items: baseline; gap: 8px; }
+#chat-log strong { color: #ffcf9a; overflow-wrap: anywhere; }
+#chat-log time { color: #c6b5c4; font-size: 11px; white-space: nowrap; }
+#chat-log p { margin: 1px 0; color: #fff2e4; overflow-wrap: anywhere; white-space: pre-wrap; }
+#chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+#chat-message { width: 100%; min-height: 36px; padding: 7px 8px; }
+#chat-send { background: #ebbe88; border-color: #f1cc9f; color: #2d2029; font-weight: 700; }
+#chat-status { margin: 6px 0 0; color: #f4b5a2; }
+@media (pointer: coarse), (max-width: 640px) {
+  .arcade-chat { right: 10px; width: min(315px, calc(100% - 20px)); }
+  body[data-location="hall"] .arcade-chat { bottom: max(155px, calc(env(safe-area-inset-bottom) + 152px)); }
+  #chat-message { font-size: 16px; }
 }

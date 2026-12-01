@@ -65,10 +65,6 @@ export const HALL = {
   frontWallZ: 5100,            // 前墙位置（漫游区最远端）
   machineZ: 350,               // 三连机底座中心 z
   ceilingY: 2720,              // 吊顶高度（相对地面）
-  // 存币机：把收币筐搬到它跟前，投币入卡
-  depositX: 2100,
-  depositZ: 1500,
-  depositReach: 470,
 };
 export const POOL_MAX = 100;
 
@@ -172,7 +168,7 @@ const lanePitch = (LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT) / SYMBOLS.length;
 export const BOARD_COIN_RADIUS = (lanePitch * 0.8 / 2) * 0.9;
 export const COIN_THICKNESS = 4.5;
 export const PUSHER_THICKNESS = BOARD_COIN_RADIUS * 2 * 0.9;
-export const SPIN_OPENING_RADIUS = LAYOUT.SPIN_W / 2 + BOARD_COIN_RADIUS * 0.25;
+export const SPIN_OPENING_RADIUS = LAYOUT.SPIN_W / 2 - BOARD_COIN_RADIUS;
 export const WIPER_ARM_WIDTH = 7;
 export const WIPER_PIVOT_OFFSET = BOARD_COIN_RADIUS * 2 + WIPER_ARM_WIDTH / 2;
 export const WIPER_RADIUS = (WIPER_ARM_WIDTH + 1.5) / 2;
@@ -769,4 +765,8 @@ function drawStar(ctx, x, y, rad, fill, stroke) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+export function machineShouldRun(hasPendingPlay, occupied, lastDropAt, now) {
+  return hasPendingPlay || (occupied && now - lastDropAt < 60_000);
 }

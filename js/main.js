@@ -1,13 +1,12 @@
-import { ArcadeHall } from './hall.js?v=cloud2';
-import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX } from './config.js?v=3d34';
-import { MachineView } from './scene.js?v=cloud1';
+import { ArcadeHall } from './hall.js?v=contact2';
+import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js?v=ledger1';
+import { MachineView } from './scene.js?v=contact2';
 import { audio } from './audio.js?v=3d34';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=mobile4';
-import { CenterScreen } from './screen.js?v=3d34';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=contact2';
+import { CenterScreen } from './screen.js?v=jp1';
 
 // JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）
-const JP_KEYS = ['JP1', 'JP2', 'JP3', 'ALL'];
-const JP_BASE = { JP1: 500, JP2: 1000, JP3: 3000, ALL: 3500 };
+import { JACKPOT_BASE, JACKPOT_KEYS, jackpotContribution } from './jackpots.js?v=jp1';
 
 /**
  * 一台独立的推币机：独立的币槽/推盘/钉板/大屏/奖池/统计。三连机共三台。
@@ -24,9 +23,10 @@ class MachineUnit {
     this.totalSideLost = 0;
     this.spinQueue = 0;
     this.pools = SYMBOLS.map(s => s.initPool);
-    this.jackpots = { JP1: 535, JP2: 1022, JP3: 3270, ALL: 3659 };
+    this.jackpots = game.sharedJackpots;
     this.bgTick = 0;
-    this.idleAfterSeat = Infinity;
+    this.lastDropAt = -Infinity;
+    this.machineAwake = false;
     this.cloudRewardActive = false;
     this._cloudTarget = null;
     this._pcMap = new Map();
@@ -35,6 +35,7 @@ class MachineUnit {
     this.effects = new EffectsLayer();
 
     this.pusher = new PusherPhysics({
+      onDeckContact: () => audio.playCoinClink(),
       onCoinCollected: (n) => {
         this.totalCollected += n;
       },
@@ -50,14 +51,13 @@ class MachineUnit {
     });
 
     this.screen = new CenterScreen({
+      getJackpots: () => this.jackpots,
       onAwardPrize: (amount, title) => {
+        if (amount <= 0) return;
         // 中奖奖励硬币统一进入右上角出币口轨道队列吐出（且不参与 SPIN），并计入后台总奖励数
         this.totalRewarded += Math.round(amount);
         this.board.queuePayout(amount);
         this.toast(`🎉 ${title}！+${amount} 奖励币正从右上轨道吐出`);
-      },
-      onResetJackpot: (jpKey) => {
-        this.jackpots[jpKey] = JP_BASE[jpKey] || 500;
       },
       onModeChange: (mode) => {
         this.board.allHolesActive = (mode === 'stacker');
@@ -72,7 +72,7 @@ class MachineUnit {
       },
       onEnterHole: (holeIdx, isLit, coin, hx, hy, isOutTriggered = false, duringReward = false) => {
         // 穿过下方图案通道后，从哪落下去就精准垂直落到下方推盘完全对应的横坐标位置！
-        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx);
+        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx, coin.vy, coin.rot);
 
         if (this.screen.mode === 'stacker' && coin.isFreeStacker) {
           this.effects.burst(hx, hy, '#38f2ff', 14);
@@ -80,7 +80,7 @@ class MachineUnit {
           this.screen.onStackerHoleLand(holeIdx, this.pools);
         } else if (!duringReward && !coin.isRewardCoin && isLit) {
           if (isOutTriggered) {
-            // 该图案已亮满 30 次并在第 31 次进入右侧 OUT 框，硬币通过后直接被 OUT 清零！
+            // 生效后的普通币命中本轮 OUT 图案。
             this.pools[holeIdx] = 0;
             this.effects.burst(hx, hy, '#f43f5e', 18);
             this.effects.floatText(hx, hy - 14, `${SYMBOLS[holeIdx].name} OUT清零!`, '#fb7185', 15);
@@ -116,13 +116,15 @@ class MachineUnit {
     return this.spinQueue > 0 || this.screen.spinning || this.rewardActive ||
       board.feedQueue.length > 0 || board.coins.length > 0 || pusher.landingQueue.length > 0 ||
       pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
-      pusher.dispenserQueue > 0 && !pusher.outletJammed;
+      pusher.coins.some(c => c.z < -pusher.H || c.entryHeight > 0) ||
+      pusher.pickupCoins.length > 0 || (pusher.dispenserQueue > 0 && !pusher.outletJammed);
   }
 
   /** 每投一个币：随机给一个 JP 位累计 0.5 ± 0.2（不对外显示小数，满 1 才显示） */
   accrueJackpot() {
-    const key = JP_KEYS[Math.floor(Math.random() * JP_KEYS.length)];
-    this.jackpots[key] += 0.5 + (Math.random() * 2 - 1) * 0.2;
+    const { index, cents } = jackpotContribution();
+    const key = JACKPOT_KEYS[index];
+    this.jackpots[key] = (Math.round(this.jackpots[key] * 100) + cents) / 100;
   }
 
   update(dt, compact = false) {
@@ -130,7 +132,7 @@ class MachineUnit {
     const rewardActive = this.rewardActive;
     this.board.update(dt, rewardActive, compact);
     // 奖励币从右上角出币口出来时立即扣除（直接绑定 payoutQueue）
-    this.screen.update(dt, this.pools, this.jackpots, this.board.payoutQueue);
+    this.screen.update(dt, this.pools, this.jackpots, this.board.remainingRewardCoins());
 
     // startSpin 同时检查未中奖停留、中奖展示、吐币和小游戏状态。
     if (this.spinQueue > 0 && !rewardActive && this.screen.startSpin()) {
@@ -237,6 +239,7 @@ class MachineUnit {
       const jamChanged = p.outletJammed !== Boolean(st[7]);
       p.outletJammed = Boolean(st[7]);
       this.cloudRewardActive = Boolean(st[8]);
+      this.machineAwake = st[9] === undefined || Boolean(st[9]);
       if (jamChanged && this.isActive) this.game.syncJamPanel();
 
       if (m.bd) {
@@ -244,6 +247,8 @@ class MachineUnit {
         b.litHoles = new Set(m.bd.lit);
         b.allHolesActive = Boolean(m.bd.all);
         b.currentOutSymbols = m.bd.out;
+        b.outWarmup = m.bd.outPhase === 'warning' ? 1 : 0;
+        b.outPaused = m.bd.outPhase === 'paused';
         b.outDangerHoles = new Set(m.bd.out);
         for (let i = 0; i < 8; i++) b.holeFlash[i] = (m.bd.hf[i] || 0) / 100;
       }
@@ -390,6 +395,7 @@ class MachineUnit {
 
     // 2. 推盘币 pc（增量更新 + 按 ID 复用 + 60FPS 平滑插值）
     const pcCount = view.getUint16(o, true); o += 2;
+    const pcStart = o;
     let pcTopologyChanged = false;
     if (isFull) {
       this._pcMap.clear();
@@ -482,6 +488,16 @@ class MachineUnit {
       o += 12;
     }
     p.pickupCoins = nextUc;
+    if (view.byteLength - o === pcCount * 4) {
+      for (let i = 0; i < pcCount; i++, o += 4) {
+        const c = this._pcMap.get(view.getUint16(pcStart + i*12, true));
+        const q = {x:view.getInt8(o), y:view.getInt8(o+1), z:view.getInt8(o+2), w:view.getInt8(o+3)};
+        const length = Math.hypot(q.x,q.y,q.z,q.w) || 1;
+        q.x /= length; q.y /= length; q.z /= length; q.w /= length;
+        c.targetQ = q;
+        if (!c.q || isFull) c.q = {...q};
+      }
+    }
   }
 
   /** 云端 15Hz 二进制增量帧之间的 60FPS 平滑插值（推盘、雨刷、钉板币、推盘币全面顺滑无跳帧） */
@@ -505,7 +521,21 @@ class MachineUnit {
       const c = pc[i];
       if (!c._moving) continue;
       const dx = c.tx - c.x, dy = c.ty - c.y, dz = c.tz - c.z;
-      if (dx * dx + dy * dy + dz * dz < 0.02) {
+      let aligned = true;
+      if (c.targetQ) {
+        const a = c.q, b = c.targetQ;
+        const dot = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w;
+        aligned = Math.abs(dot) > .99999;
+        if (aligned) Object.assign(a, b);
+        else {
+          const k2 = dot < 0 ? -k : k;
+          const x = a.x*(1-k)+b.x*k2, y = a.y*(1-k)+b.y*k2;
+          const z = a.z*(1-k)+b.z*k2, w = a.w*(1-k)+b.w*k2;
+          const norm = Math.hypot(x,y,z,w);
+          a.x = x/norm; a.y = y/norm; a.z = z/norm; a.w = w/norm;
+        }
+      }
+      if (aligned && dx * dx + dy * dy + dz * dz < 0.02) {
         c.x = c.tx; c.y = c.ty; c.z = c.tz; c.rot = c.trot;
         c._moving = false;
       } else {
@@ -515,7 +545,7 @@ class MachineUnit {
         c.rot += (c.trot - c.rot) * k;
       }
     }
-    this.screen.animTime += dt;
+    if (this.machineAwake) this.screen.animTime += dt;
     this.effects.update(dt);
   }
 }
@@ -535,6 +565,7 @@ class CoinPusherGame {
     this.nextHUDUpdate = 0;
 
     // 三连机：三台机器各自独立运行，当前入座的那一台为 active
+    this.sharedJackpots = { ...JACKPOT_BASE };
     this.units = Array.from({ length: MACHINE_COUNT }, (_, i) => new MachineUnit(this, i));
     this.active = this.units[Math.floor(MACHINE_COUNT / 2)];
 
@@ -577,6 +608,7 @@ class CoinPusherGame {
   playCloudSfx(name, arg) {
     switch (name) {
       case 'drop': audio.playDrop(); break;
+      case 'deck_contact': audio.playCoinClink(); break;
       case 'payout': audio.playPayoutEject(); break;
       case 'spin': audio.playBonusSpin(); break;
       case 'score': audio.playHoleScore(); break;
@@ -617,6 +649,13 @@ class CoinPusherGame {
     const spectBar = document.getElementById('spectator-bar');
     const leaveBtn = document.getElementById('btn-leave-seat');
     const spectating = this.isSpectating;
+    const online = this.cloudMode;
+    document.getElementById('btn-refill').hidden = online;
+    document.getElementById('btn-debug-toggle').hidden = online && !this.hall.network.allowDebug;
+    if (online && !this.hall.network.allowDebug) {
+      document.getElementById('debug-card').classList.add('collapsed');
+    }
+    document.getElementById('carried-stat').hidden = !this.hall?.network?.wallet;
     if (spectating) document.body.dataset.spectating = '1';
     else delete document.body.dataset.spectating;
 
@@ -641,7 +680,8 @@ class CoinPusherGame {
           btn.classList.toggle('mine', isMine);
           btn.classList.toggle('occupied', Boolean(occ));
           btn.classList.toggle('hot', hot);
-          btn.textContent = `${idx + 1}号·${who}${hot ? '🔥' : ''}`;
+          const label = `${idx + 1}号·${who}${hot ? '🔥' : u.machineAwake ? '' : ' · 休眠'}`;
+          if (btn.textContent !== label) btn.textContent = label;
         });
       }
     }
@@ -716,14 +756,15 @@ class CoinPusherGame {
       return;
     }
     const p = this.pusher;
-    const full = p.basketCoins.length >= p.basketCapacity();
+    const basket = this.hall.network.wallet?.basket ?? p.basketCoins.length;
+    const full = basket >= (this.hall.network.wallet ? 1000 : p.basketCapacity());
     const status = p.outletJammed ? '出币口受阻' : full ? '收币筐已满' : '机前收币槽';
-    const state = [p.trayCount, p.basketCoins.length, this.collecting, status].join('/');
+    const state = [p.trayCount, basket, this.collecting, status].join('/');
     if (state === this.collectPanelState) return;
     this.collectPanelState = state;
     panel.classList.toggle('blocked', p.outletJammed);
     panel.querySelector('.jam-title').textContent = status;
-    document.getElementById('collect-progress').textContent = `槽内 ${p.trayCount} · 筐内 ${p.basketCoins.length}`;
+    document.getElementById('collect-progress').textContent = `槽内 ${p.trayCount} · 筐内 ${basket}`;
     const btn = document.getElementById('btn-collect');
     btn.disabled = !this.collecting && (!p.trayCount || full);
     btn.classList.toggle('collecting', this.collecting);
@@ -747,7 +788,8 @@ class CoinPusherGame {
     const step = 0.06;
     while (this.collectTimer >= step) {
       this.collectTimer -= step;
-      const free = p.basketCapacity() - p.basketCoins.length;
+      const wallet = this.hall.network.wallet;
+      const free = wallet ? 1000 - wallet.basket : p.basketCapacity() - p.basketCoins.length;
       if (free <= 0 || !p.trayCoins.length) {
         this.collecting = false;
         this.showToast(free <= 0 ? '🧺 收币筐已装满，请先到存币机存币' : '🧺 币槽里的币已全部收进筐中');
@@ -889,13 +931,13 @@ class CoinPusherGame {
     }
 
     if (act === 'out-warn') {
-      // 挑选当前分数最高的一个图案直接模拟其已亮满 30 次并进入第 31 次亮灯预警（放入屏幕右侧 OUT 框）
+      // 挑选当前分数最高的图案测试 OUT 预警
       let bestIdx = 0;
       for (let i = 1; i < 8; i++) {
         if (this.pools[i] > this.pools[bestIdx]) bestIdx = i;
       }
       this.board.triggerDebugOutWarning(bestIdx);
-      this.showToast(`⚠️ 「${SYMBOLS[bestIdx].name}」已亮满30次进入右侧 OUT 框！若硬币穿过该亮灯图案将被清零`);
+      this.showToast(`⚠️ 「${SYMBOLS[bestIdx].name}」进入 OUT 预警，红灯后新投的普通币命中才清零`);
       return;
     }
 
@@ -943,18 +985,12 @@ class CoinPusherGame {
   tryDropCoin() {
     if (!this.hall.playing || this.isSpectating) return;
     if (this.cloudMode) {
-      if (this.screen.mode !== 'stacker' && this.pusher.trayCount <= 0) {
-        this.showToast('硬币槽已空！点击左下角「+100 补币」补充硬币槽');
-        this.autoDrop = false;
-        document.getElementById('btn-auto').classList.remove('active');
-        document.getElementById('auto-status').textContent = '关闭';
-        return;
-      }
       this.hall.network.sendCmd(this.active.index, 'drop');
       return;
     }
     if (this.screen.mode === 'stacker') {
       if (this.screen.consumeStackerCoin()) {
+        this.active.lastDropAt = performance.now();
         this.board.spawnCoin('stacker');
       }
       return;
@@ -972,8 +1008,18 @@ class CoinPusherGame {
     this.pusher.takeCoinFromTray();
     this.totalInserted++;
     this.active.accrueJackpot();
+    this.active.lastDropAt = performance.now();
 
     this.board.spawnCoin('normal');
+  }
+
+  onUnfundedDrop(index) {
+    if (this.active.index !== index || !this.hall.playing || this.isSpectating) return;
+    this.autoDrop = false;
+    this.burstQueue = 0;
+    document.getElementById('btn-auto').classList.remove('active');
+    document.getElementById('auto-status').textContent = '关闭';
+    this.showToast('币槽和随身代币均已用完，请起身到服务台取币');
   }
 
   updateModeUI(mode) {
@@ -985,7 +1031,7 @@ class CoinPusherGame {
     badge.className = 'mode-badge';
     if (mode === 'slot') {
       badge.textContent = '主游戏 · 推币抽奖';
-      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；单个图案每亮满 30 次后下次亮起进入右侧 OUT 框，若硬币通过该亮灯图案则清零！';
+      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；每盏亮灯独立有 1% 概率成为 OUT，同一图案只抽一次。先黄灯预警 1.5 秒，红灯后新投的普通币命中该图案才清零。';
       dropBtnTitle.textContent = '🪙 投入代币';
     } else if (mode === 'mary') {
       badge.classList.add('mary');
@@ -1012,6 +1058,7 @@ class CoinPusherGame {
 
   updateHUD() {
     document.getElementById('ui-credits').textContent = this.credits;
+    document.getElementById('ui-carried').textContent = this.hall.network.wallet?.carried ?? 0;
     document.getElementById('ui-won').textContent = this.totalCollected;
     const lostEl = document.getElementById('ui-lost');
     if (lostEl) lostEl.textContent = this.totalSideLost;
@@ -1084,19 +1131,18 @@ class CoinPusherGame {
       return;
     }
 
-    // 单机模式：三台机器各自独立在本地运行物理
+    // 单机模式也按机台单独休眠，未结算的奖励继续处理。
+    if (!this.hall.network.solo) return;
     const compact = this.view.compact;
+    const now = performance.now();
     for (const unit of this.units) {
       const isActive = playing && unit === this.active;
+      if (!isActive) unit.lastDropAt = -Infinity;
+      unit.machineAwake = machineShouldRun(unit.hasPendingPlay, isActive, unit.lastDropAt, now);
+      if (!unit.machineAwake) continue;
       if (isActive) {
-        unit.idleAfterSeat = 0;
         unit.update(dt, compact);
         continue;
-      }
-      // Rest unoccupied mobile machines after their pending play has settled.
-      if (compact) {
-        unit.idleAfterSeat += dt;
-        if (unit.idleAfterSeat > 5 && !unit.hasPendingPlay) continue;
       }
       unit.bgTick = (unit.bgTick + 1) % 2;
       if (unit.bgTick) continue;
@@ -1118,7 +1164,13 @@ class CoinPusherGame {
       this.accumulator -= step;
     }
     if (now >= this.nextHUDUpdate) {
-      if (this.hall.playing) this.updateHUD();
+      if (this.hall.playing) {
+        this.updateHUD();
+        const power = document.getElementById('machine-power');
+        power.hidden = this.active.machineAwake;
+        const label = this.isSpectating ? '机台休眠' : '休眠 · 投币启动';
+        if (power.textContent !== label) power.textContent = label;
+      }
       if (this.cloudMode) this.updateCloudUI();
       this.nextHUDUpdate = now + 100;
     }
@@ -1135,7 +1187,7 @@ for (const key of ['totalInserted', 'totalCollected', 'totalRewarded', 'totalSid
   });
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+function startGame() {
   try {
     window.__game = new CoinPusherGame();
   } catch (error) {
@@ -1143,5 +1195,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const status = document.getElementById('scene-error');
     status.hidden = false;
     status.textContent = '3D 场景启动失败。请使用支持 WebGL 2 的浏览器并开启硬件加速，然后刷新。';
+    const login = document.getElementById('login-dialog');
+    if (login.open) document.getElementById('login-status').textContent = status.textContent;
   }
-});
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startGame, {once:true});
+else startGame();

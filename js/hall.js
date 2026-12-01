@@ -1,7 +1,8 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, HALL } from './config.js?v=3d34';
-import { buildHall } from './hall-world.js?v=lobby1';
-import { HallNetwork } from './hall-network.js?v=cloud2';
+import { CABINET, HALL } from './config.js?v=ledger1';
+import { buildHall } from './hall-world.js?v=chat1';
+import { HallNetwork } from './hall-network.js?v=contact2';
+import { nearbyService } from './service-layout.js?v=wallet1';
 import { audio } from './audio.js?v=3d34';
 
 const directions = {
@@ -14,10 +15,10 @@ export class ArcadeHall {
     this.game = game;
     this.floorY = CABINET.pedestalBottom;
     this.stoolDepth = HALL.machineZ + CABINET.seatDepth;
-    this.world = buildHall(game.view.scene, this.floorY, this.stoolDepth);
+    this.world = buildHall(game.view.scene, this.floorY, this.stoolDepth, game.view.compact);
     this.player = this.world.avatar.root;
     this.player.position.set(-545,0,this.stoolDepth+980);
-    this.camera = new T.PerspectiveCamera(48,1,8,14000);
+    this.camera = new T.PerspectiveCamera(48,1,64,14000);
     this.mode = 'walking';
     this.seatIndex = null;
     this.watchingIndex = null;
@@ -28,12 +29,15 @@ export class ArcadeHall {
     this.dialog = null;
     this.interact = document.getElementById('hall-interact');
     this.depositBtn = document.getElementById('hall-deposit');
+    this.counterBtn = document.getElementById('hall-withdraw');
+    this.carriedEl = document.getElementById('hall-carried');
     this.hint = document.getElementById('hall-hint');
     this.basketEl = document.getElementById('hall-basket');
     this.cardEl = document.getElementById('hall-card');
     this.cardCoins = 0;         // 会员卡里已存入的币数
     this.depositing = null;     // 正在数币的动画状态
     this.bindDeposit();
+    this.bindCounter();
     this.bind();
     this.world.avatar.pose(0,0);
     this.updateCamera();
@@ -45,7 +49,12 @@ export class ArcadeHall {
   /** 是否站在存币机可操作范围内 */
   get nearDeposit() {
     const { x,z } = this.player.position;
-    return Math.hypot(x-HALL.depositX, z-HALL.depositZ) < HALL.depositReach;
+    return nearbyService(x, z, 'deposit');
+  }
+
+  get nearCounter() {
+    const { x, z } = this.player.position;
+    return Boolean(this.network?.wallet) && nearbyService(x, z, 'counter');
   }
 
   /** 距离最近的座位序号（每台机器正前方一个座位）；不在任何座位附近返回 -1 */
@@ -201,22 +210,23 @@ export class ArcadeHall {
   bind() {
     this.interact.addEventListener('click',()=>this.sitNearest());
     this.depositBtn?.addEventListener('click',()=>this.openDeposit());
+    this.counterBtn.addEventListener('click', () => this.openCounter());
     document.getElementById('btn-leave-seat').addEventListener('click',()=>this.standUp());
     window.addEventListener('keydown',e=>{
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
       if (this.playing) {
-        if (e.code==='Escape' && !document.querySelector('dialog[open]') &&
-          document.getElementById('rules-modal').classList.contains('hidden')) this.standUp();
+        if (e.code==='Escape' && document.getElementById('rules-modal').classList.contains('hidden')) this.standUp();
         return;
       }
-      if (this.mode!=='walking') return;
+      if (this.mode !== 'walking') return;
       if (directions[e.code]) {
         e.preventDefault();
         this.keys.add(e.code);
       } else if (e.code==='KeyE' && !e.repeat) {
         e.preventDefault();
         // 站在存币机前优先投币入卡，否则坐下最近座位
-        if (this.nearDeposit && this.basketCount() > 0) this.openDeposit();
+        if (this.nearCounter) this.openCounter();
+        else if (this.nearDeposit) this.openDeposit();
         else this.sitNearest();
       }
     });
@@ -246,16 +256,20 @@ export class ArcadeHall {
     const aspect = this.game.canvas.clientWidth/Math.max(1,this.game.canvas.clientHeight);
     if (aspect !== this.camera.aspect) {
       this.camera.aspect = aspect;
-      this.camera.fov = aspect<.85 ? 62 : 48;
+      this.camera.fov = aspect<.85 ? 64 : 47;
       this.camera.updateProjectionMatrix();
     }
-    const distance = aspect<.85 ? 3050 : 2650;
-    this.camera.position.set(x*.4+50,this.floorY+1880,z+distance);
-    this.camera.lookAt(x*.35,this.floorY+540,z-820);
+    // Keep the three machines centered at the entrance on narrow screens.
+    const narrow = aspect < .85;
+    const distance = narrow ? 4050 : 2550;
+    const follow = narrow ? .24 : .51;
+    this.camera.position.set(x*follow,this.floorY+1730,z+distance);
+    this.camera.lookAt(x*follow,this.floorY+875,z-1110);
   }
 
   // ==================== 存币机：倒币 → 旋转数币 → 入卡 ====================
   basketCount() {
+    if (this.network?.wallet) return this.network.wallet.basket;
     return this.game.units.reduce((n, u) => n + u.pusher.basketCoins.length, 0);
   }
 
@@ -267,6 +281,52 @@ export class ArcadeHall {
       u.pusher.basketCoins.length = 0;
     }
     return total;
+  }
+
+  bindCounter() {
+    this.counterDialog = document.getElementById('withdraw-dialog');
+    this.withdrawForm = document.getElementById('withdraw-form');
+    this.withdrawAmount = document.getElementById('withdraw-amount');
+    this.withdrawBalance = document.getElementById('withdraw-balance');
+    this.withdrawStatus = document.getElementById('withdraw-status');
+    this.withdrawSubmit = document.getElementById('withdraw-submit');
+    this.withdrawPending = false;
+    this.withdrawForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const amount = this.withdrawAmount.valueAsNumber;
+      this.network.move();
+      this.withdrawPending = this.network.send({ type: 'withdraw', amount });
+      this.updateWallet();
+    });
+  }
+
+  openCounter() {
+    if (this.mode !== 'walking' || !this.nearCounter || this.counterDialog.open || this.depositDialog.open) return;
+    this.clearInput();
+    this.withdrawStatus.textContent = '';
+    const balance = this.network.wallet.balance;
+    this.withdrawAmount.value = Math.min(50, balance) || '';
+    this.updateWallet();
+    this.counterDialog.showModal();
+  }
+
+  showCounterStatus(text) {
+    this.withdrawPending = false;
+    this.withdrawStatus.textContent = text;
+    this.updateWallet();
+    if (this.depositDialog.open) this.depositTipEl.textContent = text;
+  }
+
+  closeServiceDialogs() {
+    this.withdrawPending = false;
+    this.closeDeposit();
+    if (this.counterDialog.open) this.counterDialog.close();
+  }
+
+  refreshDepositButton() {
+    const total = this.basketCount();
+    this.depositAllBtn.disabled = total === 0;
+    this.depositAllBtn.textContent = total > 0 ? `🧺 倒入整筐（${total} 枚）` : '🧺 收币筐是空的';
   }
 
   bindDeposit() {
@@ -282,7 +342,7 @@ export class ArcadeHall {
   }
 
   openDeposit() {
-    if (this.mode !== 'walking' || this.depositDialog.open) return;
+    if (this.mode !== 'walking' || !this.nearDeposit || this.depositDialog.open || this.counterDialog.open) return;
     this.clearInput();
     if (this.depositing) {
       // 数币尚未结束时重新打开：只恢复界面显示，不中断计数
@@ -432,8 +492,20 @@ export class ArcadeHall {
   }
 
   updateWallet() {
-    if (this.basketEl) this.basketEl.textContent = this.basketCount();
-    if (this.cardEl) this.cardEl.textContent = this.cardCoins;
+    const wallet = this.network?.wallet;
+    const update = (el, value) => {
+      if (el.textContent !== String(value)) el.textContent = value;
+    };
+    update(this.basketEl, this.basketCount());
+    update(this.cardEl, wallet?.balance ?? this.cardCoins);
+    update(this.carriedEl, wallet?.carried ?? 0);
+    this.carriedEl.closest('span').hidden = !wallet;
+    if (wallet) {
+      update(this.withdrawBalance, wallet.balance);
+      this.withdrawAmount.max = wallet.balance;
+      this.withdrawSubmit.disabled = wallet.balance === 0 || this.withdrawPending;
+      if (Number(this.withdrawAmount.value) > wallet.balance) this.withdrawAmount.value = wallet.balance || '';
+    }
   }
 
   update(dt) {
@@ -468,17 +540,23 @@ export class ArcadeHall {
       const occupant = this.network.occupant(near);
       const canWatch = Boolean(occupant && this.network.cloud);
       this.interact.disabled = Boolean((occupant && !canWatch) || this.network.pending || (!this.network.ready && !this.network.solo));
-      this.interact.innerHTML = canWatch ? '👁️ 围观 <kbd>E</kbd>' : '坐下 <kbd>E</kbd>';
-      const atKiosk=this.nearDeposit && this.basketCount()>0;
+      if (this.showingWatchAction !== canWatch) {
+        this.interact.innerHTML = canWatch ? '👁️ 围观 <kbd>E</kbd>' : '坐下 <kbd>E</kbd>';
+        this.showingWatchAction = canWatch;
+      }
+      const atCounter = this.nearCounter;
+      const atKiosk = this.nearDeposit && !atCounter;
+      this.counterBtn.hidden = !atCounter;
       if (this.interact.hidden===(near>=0)) this.interact.hidden=near<0;
       if (this.depositBtn) {
         if (this.depositBtn.hidden===atKiosk) this.depositBtn.hidden=!atKiosk;
-        if (atKiosk) this.interact.hidden=true;
+        if (atCounter || atKiosk) this.interact.hidden=true;
       }
-      const prompt = atKiosk ? `存币机 · 收币筐 ${this.basketCount()} 枚，按 E 投币入卡`
+      const prompt = atCounter ? '服务台 · 从账户取币后即可投币'
+        : atKiosk ? `存币机 · 收币筐 ${this.basketCount()} 枚，按 E 投币入卡`
         : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 游玩中（可点击围观实时实况）' : ' 重连中'}`
         : this.network.pending ? '正在确认座位…'
-        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机前的座位坐下或围观，或到存币机投币入卡';
+        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近机台入座或围观，到右侧服务台取币';
       if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
       this.updateWallet();
     }

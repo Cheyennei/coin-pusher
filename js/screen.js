@@ -10,7 +10,8 @@ import {
   STACKER_MULTIPLIERS,
   drawSymbolIcon,
   drawNotchedTicketPlaque,
-} from './config.js?v=3d34';
+} from './config.js?v=ledger1';
+import { JACKPOT_BASE, jackpotOdds } from './jackpots.js?v=jp1';
 import { audio } from './audio.js?v=3d34';
 
 /**
@@ -132,39 +133,53 @@ export class CenterScreen {
   }
 
   /**
-   * 综合出奖率经济模型（按 ~28.5% 进洞 SPIN 率设计，平均单次 SPIN 期望奖励 ~10.6 币 -> 奖励数/投币数 ≈ 300%）：
-   * - 普通横线 ×1: 10.2% | 普通斜线 ×2: 3.0% | 横+斜双线叠加: 0.6%
-   * - 小玛丽: 1.0% | 叠叠乐: 0.6% | JP1: 0.19% | JP2: 0.065% | JP3: 0.015%
+   * 平衡摇奖模型：
+   * - 普通连线与小游戏保持既有比例（合计 7.7% / 次 SPIN）
+   * - JP1 / JP2 / JP3 / ALL 概率随当前奖池水位（累计投币数）线性增长至封顶；开出哪档仅该档重置回基础概率
    */
-  rollBalancedGrid() {
+  rollBalancedGrid(jackpots = null) {
+    const odds = jackpotOdds(jackpots ?? this.callbacks?.getJackpots?.());
     const r = Math.random();
-    if (r < 0.102) {
+    let cursor = 0.051;
+    if (r < cursor) {
       const line = PAYLINES[Math.floor(Math.random() * 3)];
       return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
     }
-    if (r < 0.132) {
+    cursor += 0.015;
+    if (r < cursor) {
       const line = PAYLINES[3 + Math.floor(Math.random() * 2)];
       return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
     }
-    if (r < 0.138) {
+    cursor += 0.003;
+    if (r < cursor) {
       const hLine = PAYLINES[Math.floor(Math.random() * 3)];
       const dLine = PAYLINES[3 + Math.floor(Math.random() * 2)];
       return this.buildTargetGrid([hLine, dLine], Math.floor(Math.random() * SYMBOLS.length));
     }
-    if (r < 0.148) {
+    cursor += 0.005;
+    if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[3]], MAGICIAN_INDEX); // 左上→右下魔术师 -> 小玛丽
     }
-    if (r < 0.154) {
+    cursor += 0.003;
+    if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[4]], MAGICIAN_INDEX); // 右上→左下魔术师 -> 叠叠乐
     }
-    if (r < 0.1559) {
+    cursor += odds.JP1;
+    if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[1]], MAGICIAN_INDEX); // 中行魔术师 -> JP1
     }
-    if (r < 0.15655) {
+    cursor += odds.JP2;
+    if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[0]], MAGICIAN_INDEX); // 上行魔术师 -> JP2
     }
-    if (r < 0.1567) {
+    cursor += odds.JP3;
+    if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[2]], MAGICIAN_INDEX); // 下行魔术师 -> JP3
+    }
+    cursor += odds.ALL;
+    if (r < cursor) {
+      const sym = Math.floor(Math.random() * SYMBOLS.length);
+      return new Array(9).fill(sym); // 9 格同普通图案 -> 全盘奖 ALL
     }
     return this.buildMissGrid();
   }
@@ -178,7 +193,7 @@ export class CenterScreen {
     );
   }
 
-  startSpin(forcedGrid = null) {
+  startSpin(forcedGrid = null, jackpots = null) {
     if (this.spinning || this.missHold > 0 || this.isInRewardSequence || this.banner) {
       return false;
     }
@@ -196,7 +211,7 @@ export class CenterScreen {
     if (forcedGrid && forcedGrid.length === 9) {
       this.grid = [...forcedGrid];
     } else {
-      this.grid = this.rollBalancedGrid();
+      this.grid = this.rollBalancedGrid(jackpots);
     }
 
     // 为左、中、右三列构造自上而下滚动的连续图案带（分别向下滚过 18 / 28 / 38 个格子依次停稳）
@@ -232,6 +247,13 @@ export class CenterScreen {
    * - 魔术师横向：中行 JP1 / 上行 JP2 / 下行 JP3
    * - 魔术师斜向：不发 JP！左上→右下触发小玛丽，右上→左下触发叠叠乐
    */
+  claimJackpot(key, jackpots) {
+    if (this.callbacks.claimJackpot) return this.callbacks.claimJackpot(key);
+    const prize = Math.floor(jackpots[key]);
+    jackpots[key] = JACKPOT_BASE[key];
+    return prize;
+  }
+
   evaluateSlot(pools, jackpots) {
     const wins = [];
     let totalPrize = 0;
@@ -241,16 +263,15 @@ export class CenterScreen {
     // 全盘同图案额外触发 ALL 全盘大奖
     const first = this.grid[0];
     if (this.grid.every(v => v === first)) {
-      const jpAll = Math.floor(jackpots.ALL);
+      const jpAll = this.claimJackpot('ALL', jackpots);
       totalPrize += jpAll;
       isBigJackpot = true;
       wins.push({
         line: PAYLINES[1],
         symIdx: first,
         prize: jpAll,
-        title: `全盘奖 ALL +${jpAll}`,
+        title: `全盘奖 ALL +${jpAll}`, kind: 'ALL',
       });
-      this.callbacks.onResetJackpot?.('ALL');
     }
 
     // 遍历全部 5 条连线（3 横 + 2 斜），每条线各自独立计算倍率并累加
@@ -261,16 +282,15 @@ export class CenterScreen {
         if (s === MAGICIAN_INDEX) {
           // 魔术师
           if (line.type === 'horizontal' && line.jp) {
-            const jpVal = Math.floor(jackpots[line.jp]);
+            const jpVal = this.claimJackpot(line.jp, jackpots);
             totalPrize += jpVal;
             isBigJackpot = true;
             wins.push({
               line,
               symIdx: s,
               prize: jpVal,
-              title: `${line.jp} 魔术师 +${jpVal}`,
+              title: `${line.jp} 魔术师 +${jpVal}`, kind: line.jp,
             });
-            this.callbacks.onResetJackpot?.(line.jp);
           } else if (line.type === 'diagonal' && line.miniGame) {
             // 斜向魔术师不发 JP，只触发对应小游戏
             if (!triggeredMini) triggeredMini = line.miniGame;
@@ -290,6 +310,7 @@ export class CenterScreen {
             line,
             symIdx: s,
             prize: linePrize,
+            kind: 'line',
             title: `${SYMBOLS[s].name}${mult === 2 ? '×2' : '×1'}(+${linePrize})`,
           });
         }
@@ -315,6 +336,7 @@ export class CenterScreen {
       totalPrize,
       detailStr: detailStr || '恭喜中奖!',
       triggeredMini,
+      parts: wins.filter(w => w.kind).map(({ kind, title, prize }) => ({ kind, title, amount: prize })),
       timer: 1.5,
     };
   }
@@ -365,12 +387,12 @@ export class CenterScreen {
 
     if (m.phase === 'spin') {
       m.stepTimer += dt;
-      const interval = m.stepsLeft > 14 ? 0.065
+      const interval = (m.stepsLeft > 14 ? 0.065
         : m.stepsLeft > 7 ? 0.12
         : m.stepsLeft > 3 ? 0.21
-        : 0.34;
+        : 0.34) * 0.7;
       if (m.stepTimer >= interval) {
-        m.stepTimer = 0;
+        m.stepTimer -= interval;
         m.cursor = (m.cursor + 1) % MARY_RING.length;
         m.stepsLeft--;
         audio.playMaryTick();
@@ -383,9 +405,8 @@ export class CenterScreen {
             m.lastHitText = `OUT! 结算 ${m.totalWon}`;
             this.lastWinAmount = m.totalWon;
             audio.playMaryOut();
-            if (m.totalWon > 0) {
-              this.callbacks.onAwardPrize?.(m.totalWon, `小玛丽结算 +${m.totalWon}`);
-            }
+            const title = `小玛丽结算 +${m.totalWon}`;
+            this.callbacks.onAwardPrize?.(m.totalWon, title, [{ kind: 'mary', title, amount: m.totalWon }]);
             this.callbacks.onToast?.(`小玛丽结束！共结算 ${m.totalWon} 枚代币`);
           } else {
             const sym = SYMBOLS[cell.idx];
@@ -492,10 +513,11 @@ export class CenterScreen {
 
     if (st.totalWon > 0) {
       audio.playJackpot();
-      this.callbacks.onAwardPrize?.(st.totalWon, `叠叠乐结算 +${st.totalWon}`);
     } else {
       audio.playMaryOut();
     }
+    const title = `叠叠乐结算 +${st.totalWon}`;
+    this.callbacks.onAwardPrize?.(st.totalWon, title, [{ kind: 'stacker', title, amount: st.totalWon }]);
     this.callbacks.onToast?.(`叠叠乐结算：${reason} 获得 ${st.totalWon} 币`);
   }
 
@@ -530,13 +552,13 @@ export class CenterScreen {
     if (this.pendingReward) {
       this.pendingReward.timer -= dt;
       if (this.pendingReward.timer <= 0) {
-        const { totalPrize, detailStr, triggeredMini } = this.pendingReward;
+        const { totalPrize, detailStr, triggeredMini, parts } = this.pendingReward;
         this.pendingReward = null;
 
         if (totalPrize > 0) {
           this.lastWinAmount = totalPrize;
           this.showBanner('CONGRATS', detailStr, totalPrize, 0.65, true);
-          this.callbacks.onAwardPrize?.(totalPrize, detailStr);
+          this.callbacks.onAwardPrize?.(totalPrize, detailStr, parts);
         }
 
         if (triggeredMini) {
@@ -589,7 +611,8 @@ export class CenterScreen {
 
     if (this.mode === 'slot') {
       if (this.spinning) {
-        this.spinElapsed += dt;
+        const spinDt = dt * 1.2;
+        this.spinElapsed += spinDt;
         const stopTimes = [1.6, 2.5, 3.4];
         const step = Math.floor(this.spinElapsed / 0.09);
         if (step !== this.lastTickStep) {
@@ -621,7 +644,7 @@ export class CenterScreen {
               allDone = false;
             }
           } else if (this.reelBounce[col] > 0) {
-            this.reelBounce[col] = Math.max(0, this.reelBounce[col] - dt * 6.5);
+            this.reelBounce[col] = Math.max(0, this.reelBounce[col] - spinDt * 6.5);
             if (this.reelBounce[col] > 0.02) allDone = false;
           }
         }
@@ -1575,14 +1598,15 @@ export class CenterScreen {
       drawGoldPlate(y + 104, 'TIME', this.stacker.timeLeft);
       drawGoldPlate(y + 151, 'PLAY', this.stacker.coinsLeftToDrop);
     } else {
-      // 还原图一右侧下部的 OUT 框（平时显示百叶窗与 ?；当某图案灯满 30 次后下一次亮起时，打开框显示该待 OUT 图案！）
+      // 还原图一右侧下部的 OUT 框（平时显示百叶窗与 ?；亮灯抽中 OUT 时，打开框显示该待 OUT 图案！）
       const outY = y + 104;
       const outH = 50;
       const activeOuts = stats.outSymbols || [];
       const hasOutTarget = activeOuts.length > 0;
       const blink = Math.sin(this.animTime * 12) > 0;
 
-      ctx.fillStyle = hasOutTarget ? (blink ? '#dc2626' : '#991b1b') : '#facc15';
+      const outTitle = {warning:'OUT 预警', armed:'OUT 生效', paused:'OUT 暂停'}[stats.outPhase] || 'OUT';
+      ctx.fillStyle = hasOutTarget && stats.outPhase === 'armed' ? (blink ? '#dc2626' : '#991b1b') : '#facc15';
       ctx.strokeStyle = hasOutTarget ? '#fef08a' : '#78350f';
       ctx.lineWidth = hasOutTarget ? 2.0 : 1.5;
       ctx.beginPath();
@@ -1596,9 +1620,9 @@ export class CenterScreen {
       ctx.font = '900 9.5px "Arial Black", serif';
       ctx.strokeStyle = '#000';
       ctx.lineWidth = 2.5;
-      ctx.strokeText('OUT', x + w / 2, outY + 3.5);
+      ctx.strokeText(outTitle, x + w / 2, outY + 3.5);
       ctx.fillStyle = hasOutTarget && blink ? '#fde047' : '#ef4444';
-      ctx.fillText('OUT', x + w / 2, outY + 3.5);
+      ctx.fillText(outTitle, x + w / 2, outY + 3.5);
 
       if (hasOutTarget) {
         // 打开百叶窗，在右侧 OUT 框正中央显示当前亮起且若通过即被 OUT 清零的图案！

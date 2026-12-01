@@ -16,6 +16,10 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
+import { PlayLedger } from './play-ledger.mjs';
+import { JackpotBank } from './jackpot-bank.mjs';
+import { Accounts, BASKET_LIMIT } from './accounts.mjs';
+import { nearbyService } from '../js/service-layout.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +31,9 @@ const SEAT_X = [-1000, 0, 1000];
 const SEAT_Z = 710;
 const GRACE_MS = 15000;
 const CAPACITY = 48;
+const CHAT_MAX_LENGTH = 240;
+const CHAT_COOLDOWN = 500;
+const CHAT_HISTORY_LIMIT = 40;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -50,20 +57,27 @@ class Guest {
     this.z = 1690 + (Math.floor((number - 1) / 4) % 3) * 290;
     this.yaw = 0;
     this.seat = null;
+    this.playId = null;
     this.watching = null;
-    this.cardCoins = 0;
+    this.accountId = null;
     this.ws = null;
     this.instance = null;
     this.expires = 0;
     this.lastMove = Date.now();
+    this.lastChat = 0;
     this.travelBudget = 180;
     this.syncedUnits = new Set();
     this.pendingFull = new Set();
   }
 
+  get displayName() {
+    return this.accountId?.startsWith('login:') ? this.accountId.slice(6) : `游客 ${this.id}`;
+  }
+
   publicState() {
     return {
       id: this.id,
+      name: this.displayName,
       x: Math.round(this.x),
       z: Math.round(this.z),
       yaw: Math.round(this.yaw * 1000) / 1000,
@@ -75,12 +89,26 @@ class Guest {
 }
 
 export class CloudArcade {
-  constructor() {
+  constructor({ stateFile, allowDebug = false, invites = {}, traySeeds = [], spinSeeds = [], reelSeeds = [], legacySeeds = [], ledgerFile, machineStateDir } = {}) {
+    this.accounts = new Accounts(stateFile);
+    this.traySeeds = traySeeds;
+    this.spinSeeds = spinSeeds;
+    this.reelSeeds = reelSeeds;
+    this.legacySeeds = legacySeeds;
+    this.machineStateDir = machineStateDir;
+    this.shuttingDown = false;
+    this.ledger = new PlayLedger(ledgerFile, MACHINE_COUNT);
+    this.ledger.closeInterrupted();
+    this.jackpots = new JackpotBank({ cents: this.ledger.jackpots });
+    for (const [name, verifier] of Object.entries(invites)) this.accounts.register(name, verifier);
+    this.allowDebug = allowDebug;
     this.guests = new Map();
     this.sequence = 0;
+    this.chatSequence = 0;
+    this.hallChat = [];
     this.hallDirty = false;
     this.reqSeq = 1;
-    this.pendingDrains = new Map();
+    this.pendingCoinActions = new Map();
     this.pendingFastSteps = new Map();
 
     // 3 台机的轻量主线程元数据代理 + 独立 Worker 实例
@@ -88,7 +116,7 @@ export class CloudArcade {
     this.unitCache = Array.from({ length: MACHINE_COUNT }, (_, i) => ({
       index: i,
       meta: null,
-      trayCount: 200,
+      trayCount: 0,
       totalInserted: 0,
       coinCount: 165,
       occupantId: null,
@@ -102,7 +130,11 @@ export class CloudArcade {
 
   _spawnWorker(index) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(WORKER_URL, { workerData: { index } });
+      const worker = new Worker(WORKER_URL, { workerData: {
+        index, trayCoins: this.traySeeds[index], jackpots: this.jackpots.buffer, totals: this.ledger.totals[index],
+        spins: this.spinSeeds[index], reel: this.reelSeeds[index], legacy: this.legacySeeds[index],
+        stateFile: this.machineStateDir && path.join(this.machineStateDir, `machine-${index + 1}.json`),
+      } });
       this.workers[index] = worker;
       let resolved = false;
 
@@ -111,6 +143,7 @@ export class CloudArcade {
         const cache = this.unitCache[index];
 
         if (msg.type === 'full') {
+          msg.meta.jp = this.jackpots.display();
           cache.meta = msg.meta;
           cache.trayCount = msg.trayCount;
           cache.totalInserted = msg.totalInserted;
@@ -135,7 +168,11 @@ export class CloudArcade {
         }
 
         if (msg.type === 'delta') {
-          if (msg.meta) cache.meta = msg.meta;
+          if (msg.meta) {
+            msg.meta.jp = this.jackpots.display();
+            cache.meta = msg.meta;
+          }
+          if (msg.records) this.recordPlay(index, msg.records);
           if (typeof msg.trayCount === 'number') cache.trayCount = msg.trayCount;
           if (typeof msg.totalInserted === 'number') cache.totalInserted = msg.totalInserted;
           if (typeof msg.coinCount === 'number') cache.coinCount = msg.coinCount;
@@ -143,14 +180,37 @@ export class CloudArcade {
           return;
         }
 
-        if (msg.type === 'basket_drained') {
-          const pending = this.pendingDrains.get(msg.reqId);
+        if (msg.type === 'coin_action') {
+          const pending = this.pendingCoinActions.get(msg.reqId);
           if (!pending) return;
-          pending.total += msg.count;
-          pending.remaining--;
-          if (pending.remaining <= 0) {
-            this.pendingDrains.delete(msg.reqId);
-            pending.resolve(pending.total);
+          this.pendingCoinActions.delete(msg.reqId);
+          const { guest, action, reserved, playId } = pending;
+          try {
+            if (msg.needsCarried) {
+              if (this.shuttingDown || guest.seat !== index || guest.playId !== playId) return;
+              if (this.wallet(guest).carried <= 0) {
+                if (guest.ws?.readyState === 1) guest.ws.send(JSON.stringify({ type: 'drop_unfunded', unit: index }));
+                return;
+              }
+              this.accounts.change(guest.accountId, 0, -1);
+              pending.reserved = 1;
+              this.pendingCoinActions.set(msg.reqId, pending);
+              worker.postMessage({ type: 'coin_action', reqId: msg.reqId, action, reserved: 1, playId });
+              return;
+            }
+            if (action === 'collect') {
+              if (msg.amount > 0) {
+                this.accounts.change(guest.accountId, 0, 0, msg.amount);
+                this.recordPlay(index, [{ type: 'collected', id: playId, amount: msg.amount }]);
+              }
+            } else if (reserved && !msg.spentCarried) {
+              this.accounts.change(guest.accountId, 0, 1);
+            }
+            if (reserved) this.sendWallet(guest.accountId);
+          } catch (err) {
+            // Preserve physical coins if a collection cannot be recorded.
+            if (msg.amount > 0) worker.postMessage({ type: 'restore_coins', count: msg.amount });
+            console.error('Unable to save coin action:', err);
           }
           return;
         }
@@ -169,6 +229,20 @@ export class CloudArcade {
         if (!resolved) reject(err);
       });
     });
+  }
+
+  recordPlay(index, events) {
+    try {
+      this.ledger.record(index, events, this.jackpots.snapshot());
+    } catch (err) {
+      console.error('Unable to save play record:', err);
+    }
+  }
+
+  finishPlay(guest) {
+    if (!guest.playId) return;
+    this.recordPlay(guest.seat, [{ type: 'end', id: guest.playId }]);
+    guest.playId = null;
   }
 
   _routeWorkerDelta(index, msg) {
@@ -223,7 +297,7 @@ export class CloudArcade {
     const id = occ ? occ.id : null;
     if (this.unitCache[index].occupantId !== id) {
       this.unitCache[index].occupantId = id;
-      this.workers[index]?.postMessage({ type: 'occupant', id });
+      this.workers[index]?.postMessage({ type: 'occupant', id, playId: occ?.playId ?? null });
     }
   }
 
@@ -238,6 +312,7 @@ export class CloudArcade {
     for (const [token, g] of this.guests) {
       if (g.ws === null && g.expires <= nowMs) {
         const oldSeat = g.seat;
+        this.finishPlay(g);
         this.guests.delete(token);
         if (oldSeat !== null) this._syncWorkerOccupant(oldSeat);
         this.hallDirty = true;
@@ -245,15 +320,17 @@ export class CloudArcade {
     }
   }
 
-  join(token, ws, instance) {
+  join(token, ws, instance, accountId, key) {
     const now = Date.now();
     this.expire(now);
     let guest = typeof token === 'string' ? this.guests.get(token) : null;
+    if (accountId && guest?.accountId !== accountId) guest = null;
     const duplicateTab = guest && guest.ws !== null && (!instance || instance !== guest.instance);
     if (!guest || duplicateTab) {
       if (this.guests.size >= CAPACITY) return null;
       this.sequence++;
       guest = new Guest(this.sequence);
+      guest.accountId = accountId ?? this.accounts.open(key || guest.token);
       this.guests.set(guest.token, guest);
     }
     guest.instance = instance;
@@ -273,14 +350,35 @@ export class CloudArcade {
     return list;
   }
 
-  drainAllBaskets() {
-    const reqId = this.reqSeq++;
-    return new Promise((resolve) => {
-      this.pendingDrains.set(reqId, { total: 0, remaining: MACHINE_COUNT, resolve });
-      for (const w of this.workers) {
-        w.postMessage({ type: 'drain_basket', reqId });
+  wallet(guest) {
+    const { balance, carried, basket } = this.accounts.state(guest.accountId);
+    return { balance, carried, basket };
+  }
+
+  sendWallet(id) {
+    for (const guest of this.guests.values()) {
+      if (guest.accountId === id && guest.ws?.readyState === 1) {
+        guest.ws.send(JSON.stringify({ type: 'wallet', wallet: this.wallet(guest) }));
       }
-    });
+    }
+  }
+
+  queueCoinAction(guest, worker, action, payload) {
+    const wallet = this.wallet(guest);
+    let reserved = 0;
+    if (action === 'collect') {
+      const pending = Array.from(this.pendingCoinActions.values())
+        .filter(p => p.guest.accountId === guest.accountId && p.action === 'collect')
+        .reduce((sum, p) => sum + p.reserved, 0);
+      const requested = Number.isInteger(payload?.count) ? payload.count : 3;
+      reserved = Math.min(BASKET_LIMIT - wallet.basket - pending, Math.max(1, Math.min(10, requested)));
+      if (reserved <= 0) return null;
+    }
+    const reqId = this.reqSeq++;
+    const playId = guest.playId;
+    this.pendingCoinActions.set(reqId, { guest, action, reserved, playId });
+    worker.postMessage({ type: 'coin_action', reqId, action, reserved, playId });
+    return null;
   }
 
   /** 仅供测试用：并行快进指定机台 Worker */
@@ -292,8 +390,55 @@ export class CloudArcade {
     });
   }
 
+  sendChat(sender, message) {
+    const request = Number.isSafeInteger(message.request) ? message.request : null;
+    const fail = text => ({ type: 'chat_error', request, text });
+    const text = typeof message.text === 'string' ? message.text.trim() : '';
+    if (!text || text.length > CHAT_MAX_LENGTH) return fail('请输入 1–240 字的消息');
+    const now = Date.now();
+    if (now - sender.lastChat < CHAT_COOLDOWN) return fail('发送太快，请稍后再试');
+
+    let target = null;
+    if (message.to !== null && message.to !== undefined) {
+      if (!Number.isSafeInteger(message.to) || message.to === sender.id) return fail('请选择其他在线玩家');
+      target = [...this.guests.values()].find(guest => guest.id === message.to && guest.ws?.readyState === 1);
+      if (!target) return fail('对方已离线');
+    }
+
+    sender.lastChat = now;
+    const chat = {
+      type: 'chat_message',
+      id: ++this.chatSequence,
+      at: now,
+      from: { id: sender.id, name: sender.displayName },
+      to: target ? { id: target.id, name: target.displayName } : null,
+      text,
+    };
+    const packet = JSON.stringify(chat);
+    if (target) {
+      if (!target.ws.send(packet)) return fail('对方连接不稳定，请稍后再试');
+      sender.ws.send(packet);
+    } else {
+      this.hallChat.push(chat);
+      if (this.hallChat.length > CHAT_HISTORY_LIMIT) this.hallChat.shift();
+      for (const guest of this.guests.values()) {
+        if (guest.ws?.readyState === 1) guest.ws.send(packet);
+      }
+    }
+    return { type: 'chat_sent', request };
+  }
+
   handleAction(g, msg) {
     const kind = msg.type;
+    if (kind === 'chat_send') return this.sendChat(g, msg);
+    if (kind === 'ping' && Number.isSafeInteger(msg.seq)) return { type: 'pong', seq: msg.seq };
+    if (kind === 'play_history' || kind === 'play_rewards') {
+      const offset = Number.isSafeInteger(msg.offset) && msg.offset >= 0 ? msg.offset : 0;
+      const data = kind === 'play_history'
+        ? this.ledger.history(g.accountId, offset)
+        : this.ledger.rewards(g.accountId, msg.id, offset);
+      return { type: kind, offset, data };
+    }
     if (kind === 'move' && g.seat === null) {
       const { x, z, yaw } = msg;
       if (![x, z, yaw].every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 100000)) return null;
@@ -318,6 +463,7 @@ export class CloudArcade {
       const available = !this.occupantOf(index);
       const near = Math.hypot(g.x - SEAT_X[index], g.z - SEAT_Z) < 620 && g.z > SEAT_Z - 190;
       if (g.seat === null && near && available) {
+        g.playId = this.ledger.begin(g.accountId, index, this.jackpots.snapshot());
         g.seat = index;
         g.watching = index;
         g.x = SEAT_X[index];
@@ -332,6 +478,7 @@ export class CloudArcade {
 
     if (kind === 'stand' && g.seat !== null) {
       const oldSeat = g.seat;
+      this.finishPlay(g);
       g.seat = null;
       g.watching = null;
       g.z = SEAT_Z + 240;
@@ -370,18 +517,36 @@ export class CloudArcade {
       if (g.seat === null || unitIdx !== g.seat) return null;
       const worker = this.workers[unitIdx];
       if (!worker) return null;
-      worker.postMessage({ type: 'cmd', action: msg.action, payload: msg.payload || {} });
+      if (msg.action === 'drop' || msg.action === 'collect') {
+        return this.queueCoinAction(g, worker, msg.action, msg.payload);
+      }
+      if (msg.action === 'wiper' || (this.allowDebug && msg.action === 'debug')) {
+        worker.postMessage({ type: 'cmd', action: msg.action, payload: msg.payload || {} });
+      }
       return null;
     }
 
-    if (kind === 'drain_basket') {
-      this.drainAllBaskets().then((total) => {
-        if (total > 0) g.cardCoins += total;
-        if (g.ws && g.ws.readyState === 1) {
-          g.ws.send(JSON.stringify({ type: 'basket_drained', amount: total, cardCoins: g.cardCoins }));
+    if (kind === 'withdraw' || kind === 'drain_basket') {
+      const wallet = this.wallet(g);
+      const service = kind === 'withdraw' ? 'counter' : 'deposit';
+      if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, service)) {
+        return { type: 'service_error', text: '请走到服务台或存币机前再操作' };
+      }
+      if (kind === 'withdraw') {
+        const amount = msg.amount;
+        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > wallet.balance) {
+          return { type: 'service_error', text: '请填写账户余额范围内的取币数量' };
         }
-      });
-      return null;
+        this.accounts.change(g.accountId, -amount, amount);
+        this.sendWallet(g.accountId);
+        return { type: 'withdrawn', amount };
+      }
+      const amount = wallet.basket;
+      if (amount) {
+        this.accounts.change(g.accountId, amount, 0, -amount);
+        this.sendWallet(g.accountId);
+      }
+      return { type: 'basket_drained', amount, cardCoins: this.wallet(g).balance };
     }
 
     return null;
@@ -397,16 +562,25 @@ export class CloudArcade {
   }
 
   async shutdown() {
-    await Promise.all(this.workers.map((w) => {
-      if (!w) return Promise.resolve();
-      try { w.postMessage({ type: 'shutdown' }); } catch {}
-      return w.terminate();
+    this.shuttingDown = true;
+    await Promise.all(this.workers.map(worker => {
+      if (!worker || worker.threadId < 0) return;
+      return new Promise(resolve => {
+        const timer = setTimeout(() => worker.terminate(), 5000);
+        worker.once('exit', code => {
+          clearTimeout(timer);
+          if (code !== 0) console.error(`Machine worker stopped with code ${code}`);
+          resolve();
+        });
+        worker.postMessage({ type: 'shutdown' });
+      });
     }));
+    for (const guest of this.guests.values()) this.finishPlay(guest);
   }
 }
 
-export function createCloudServer({ host = '127.0.0.1', port = 8766 } = {}) {
-  const arcade = new CloudArcade();
+export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, allowDebug = false, requireLogin = false, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, ledgerFile, machineStateDir } = {}) {
+  const arcade = new CloudArcade({ stateFile, allowDebug, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, ledgerFile, machineStateDir });
   const extraOrigins = new Set((process.env.HALL_ORIGINS || '').split(',').filter(Boolean));
 
   const server = http.createServer((req, res) => {
@@ -425,9 +599,10 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766 } = {}) {
       return;
     }
 
-    const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-    const safePath = path.resolve(ROOT, rel);
-    if (!safePath.startsWith(ROOT)) {
+    const requested = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+    const safePath = path.resolve(ROOT, requested);
+    const rel = path.relative(ROOT, safePath).split(path.sep).join('/');
+    if (rel !== 'index.html' && rel !== 'style.css' && !/^(assets|vendor|js)\//.test(rel)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -506,7 +681,22 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766 } = {}) {
         const instance = typeof msg.instance === 'string' && msg.instance.length <= 80 ? msg.instance : null;
         const prev = token ? arcade.guests.get(token) : null;
         const prevWs = prev ? prev.ws : null;
-        guest = arcade.join(token, ws, instance);
+        const key = typeof msg.accountKey === 'string' && /^[0-9a-f]{64}$/.test(msg.accountKey) ? msg.accountKey : null;
+        try {
+          const accountId = msg.login
+            ? arcade.accounts.authenticate(msg.login.name, msg.login.code)
+            : arcade.accounts.resume(key);
+          if (!accountId && (requireLogin || msg.login)) {
+            ws.send(JSON.stringify({ type: 'login_error', text: '账号或游戏口令不正确' }));
+            ws.close(1008, 'Login required');
+            return;
+          }
+          guest = arcade.join(token, ws, instance, accountId, key);
+        } catch (err) {
+          console.error('Unable to open account:', err);
+          ws.close(1011, 'Account storage unavailable');
+          return;
+        }
         if (!guest) {
           ws.close(1013, 'Hall full');
           return;
@@ -520,9 +710,12 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766 } = {}) {
           cloud: true,
           token: guest.token,
           self: guest.publicState(),
-          cardCoins: guest.cardCoins,
+          wallet: arcade.wallet(guest),
+          account: guest.accountId.startsWith('login:') ? guest.accountId.slice(6) : null,
+          allowDebug: arcade.allowDebug,
           players: arcade.hallSnapshot(),
-          machines: arcade.unitCache.map((c) => ({ i: c.index, meta: c.meta })),
+          chat: arcade.hallChat,
+          machines: arcade.unitCache.map(c => ({ i: c.index, meta: { ...c.meta, jp: arcade.jackpots.display() } })),
         }));
         for (let i = 0; i < MACHINE_COUNT; i++) {
           arcade.requestFullForGuest(guest, i);
@@ -531,8 +724,13 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766 } = {}) {
       }
 
       if (!guest || guest.ws !== ws) return;
-      const reply = arcade.handleAction(guest, msg);
-      if (reply) ws.send(JSON.stringify(reply));
+      try {
+        const reply = arcade.handleAction(guest, msg);
+        if (reply) ws.send(JSON.stringify(reply));
+      } catch (err) {
+        console.error('Unable to process coin request:', err);
+        ws.send(JSON.stringify({ type: 'service_error', text: '账户暂时无法保存，请稍后重试' }));
+      }
     });
 
     ws.on('close', () => {
@@ -583,8 +781,42 @@ if (isMain) {
     if (process.argv[i] === '--host' && process.argv[i + 1]) host = process.argv[++i];
     else if (process.argv[i] === '--port' && process.argv[i + 1]) port = Number(process.argv[++i]);
   }
-  const app = createCloudServer({ host, port });
+  const dataDir = process.env.STATE_DIRECTORY || path.join(ROOT, '.arcade-state');
+  const invitesFile = process.env.ARCADE_INVITES_FILE || path.join(dataDir, 'account-invites.json');
+  const invites = fs.existsSync(invitesFile) ? JSON.parse(fs.readFileSync(invitesFile, 'utf8')) : {};
+  const traySeedFile = path.join(dataDir, 'tray-seed.json');
+  const hasSeed = fs.existsSync(traySeedFile);
+  const seed = hasSeed ? JSON.parse(fs.readFileSync(traySeedFile, 'utf8')) : [];
+  const { trays: traySeeds = [], spins: spinSeeds = [], reels: reelSeeds = [], legacy: legacySeeds = [] } =
+    Array.isArray(seed) ? { trays: seed } : seed;
+  const validList = (values, validate) => Array.isArray(values) &&
+    values.length <= MACHINE_COUNT && values.every(validate);
+  const count = max => value => Number.isInteger(value) && value >= 0 && value <= max;
+  if (!validList(traySeeds, count(1500)) || !validList(spinSeeds, count(100_000)) ||
+      !validList(reelSeeds, grid => grid === null ||
+        (Array.isArray(grid) && grid.length === 9 && grid.every(count(8)))) ||
+      !validList(legacySeeds, unit => unit && Array.isArray(unit.pools) && unit.pools.length === 8 &&
+        Array.isArray(unit.deck) && Array.isArray(unit.tray))) {
+    throw new Error('Invalid machine seed');
+  }
+  const app = createCloudServer({
+    host, port, stateFile: path.join(dataDir, 'accounts.json'), requireLogin: true, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, machineStateDir: dataDir,
+    ledgerFile: path.join(dataDir, 'play-ledger.jsonl'),
+    allowDebug: process.env.ARCADE_ALLOW_DEBUG === '1',
+  });
   await app.ready;
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    app.close().catch(error => {
+      process.exitCode = 1;
+      console.error(error);
+    });
+  };
+  process.on('SIGTERM', close);
+  process.on('SIGINT', close);
+  if (hasSeed) fs.unlinkSync(traySeedFile);
   app.server.listen(port, host, () => {
     console.log(`======== Multi-Core Cloud Arcade (${MACHINE_COUNT} Workers / ${os.cpus().length} Cores) running on http://${host}:${port} ========`);
   });

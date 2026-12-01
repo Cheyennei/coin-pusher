@@ -1,4 +1,4 @@
-import { LAYOUT, drawSymbolIcon } from './config.js?v=3d34';
+import { LAYOUT, drawSymbolIcon } from './config.js?v=ledger1';
 
 // The die-cut backing and the screen print share the same normalized outline.
 export function shieldOutline(path, width, height, up = 1) {
@@ -85,7 +85,7 @@ export function paintLanes(ctx, board) {
     const cx = tx + tw / 2;
     const cy = ty + th / 2;
     const isLit = board.allHolesActive || board.litHoles.has(i);
-    const isOutDanger = !board.allHolesActive && isLit && board.outDangerHoles?.has(i);
+    const isOutDanger = board.outPhase !== 'paused' && !board.allHolesActive && isLit && board.outDangerHoles?.has(i);
     const isDoubleSame = !board.allHolesActive && board.litSlots?.[0] === i && board.litSlots?.[1] === i;
     const hf = board.holeFlash[i];
 
@@ -94,8 +94,8 @@ export function paintLanes(ctx, board) {
     const lens = ctx.createRadialGradient(cx - r * .28, cy - r * .32, 0, cx, cy, r);
     if (isOutDanger) {
       lens.addColorStop(0, '#ffe4e6');
-      lens.addColorStop(0.65, '#fb7185');
-      lens.addColorStop(1, '#be123c');
+      lens.addColorStop(0.65, board.outPhase === 'warning' ? '#ffd32a' : '#fb7185');
+      lens.addColorStop(1, board.outPhase === 'warning' ? '#a35c00' : '#be123c');
     } else {
       lens.addColorStop(0, isLit ? '#fff9ce' : '#767580');
       lens.addColorStop(.72, isLit ? (isDoubleSame ? '#fef08a' : '#ffdf81') : '#54515c');

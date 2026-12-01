@@ -25,27 +25,40 @@ if (typeof globalThis.document === 'undefined') {
 }
 
 import { parentPort, workerData } from 'node:worker_threads';
+import { JackpotBank } from './jackpot-bank.mjs';
+import { importMachineSeed, readMachineState, restoreMachineState, saveMachineState } from './machine-state.mjs';
+import { jackpotContribution } from '../js/jackpots.js';
 
 const {
   SYMBOLS,
   MAGICIAN_INDEX,
   POOL_MAX,
   machineX,
+  machineShouldRun,
 } = await import('../js/config.js');
 const { audio } = await import('../js/audio.js');
 const { EffectsLayer, BoardPhysics, PusherPhysics } = await import('../js/physics.js');
 const { CenterScreen } = await import('../js/screen.js');
-
-const JP_KEYS = ['JP1', 'JP2', 'JP3', 'ALL'];
-const JP_BASE = { JP1: 500, JP2: 1000, JP3: 3000, ALL: 3500 };
 
 const r10 = (v) => Math.round((v || 0) * 10);
 const r100 = (v) => Math.round((v || 0) * 100);
 const r1000 = (v) => Math.round((v || 0) * 1000);
 const clampI16 = (v) => Math.max(-32768, Math.min(32767, Math.round(v || 0)));
 
+// A signed byte per quaternion component, appended after the legacy sections.
+function packedRotation(c) {
+  const q = c.q;
+  const half = c.rot / 2;
+  const x = q?.x ?? 0, y = q?.y ?? Math.sin(half);
+  const z = q?.z ?? 0, w = q?.w ?? Math.cos(half);
+  const scale = w < 0 ? -127 : 127;
+  return ((Math.round(x*scale) & 255) | ((Math.round(y*scale) & 255) << 8) |
+    ((Math.round(z*scale) & 255) << 16) | (Math.round(w*scale) << 24));
+}
+
 const unitIndex = workerData.index;
 let occupantId = null;
+let occupantPlayId = null;
 let unitRef = null;
 
 // 挂钩 audio，将本 Worker 内触发的音效转为云端事件
@@ -78,13 +91,18 @@ class WorkerMachineUnit {
     this.index = index;
     this.x = machineX(index);
 
-    this.totalInserted = 0;
-    this.totalCollected = 0;
-    this.totalRewarded = 0;
-    this.totalSideLost = 0;
-    this.spinQueue = 0;
+    const totals = workerData.totals;
+    this.totalInserted = (totals?.tray ?? 0) + (totals?.carried ?? 0);
+    this.totalCollected = totals?.front ?? 0;
+    this.totalRewarded = totals?.awarded ?? 0;
+    this.totalSideLost = totals?.side ?? 0;
+    this.queuedSpins = Array(workerData.spins ?? 0).fill(null);
+    this.restoredGrid = workerData.reel ?? null;
+    this.waitingForResume = this.spinQueue > 0;
+    this.spinPlayId = null;
     this.pools = SYMBOLS.map((s) => s.initPool);
-    this.jackpots = { JP1: 535, JP2: 1022, JP3: 3270, ALL: 3659 };
+    this.jackpots = new JackpotBank({ buffer: workerData.jackpots });
+    this.records = [];
 
     this.nextCid = 1;
     this.basketRevision = 0;
@@ -92,8 +110,9 @@ class WorkerMachineUnit {
     this.lastSentBasketRev = -1;
     this.lastSentMetaHash = '';
     this.lastSentSpinKey = '';
-    this.lastActivityAt = Date.now();
+    this.lastDropAt = -Infinity;
     this.dirtyDynamic = true;
+    this.dirtyState = true;
     this.events = [];
     this.announcements = [];
     this.lastSfxAt = new Map();
@@ -108,50 +127,51 @@ class WorkerMachineUnit {
     };
 
     this.pusher = new PusherPhysics({
+      onDeckContact: () => this.pushSfx('deck_contact'),
       onCoinCollected: (n) => {
         this.totalCollected += n;
+        this.record('front', n);
         this.touch();
       },
       onCoinLostSide: (n) => {
         this.totalSideLost += n;
+        this.record('side', n);
       },
       onOutletJam: (jam) => {
         this.pushToast(jam
           ? '⛔ 出币口被币堆堵住了！把币收进收币筐腾出空间'
           : '✅ 币堆已降下，出币口恢复出币');
       },
-    });
-    for (const c of this.pusher.coins) {
-      const id = this._ensureCid(c);
-      this.lastSentPc.set(id, { x: r10(c.x), y: r10(c.y), z: r10(c.z), e: 0 });
-    }
-    this.lastSentTrayRev = this.pusher.trayRevision;
-    this.lastSentBasketRev = this.basketRevision;
-
+    }, workerData.trayCoins ?? 0);
     this.screen = new CenterScreen({
-      onAwardPrize: (amount, title) => {
+      onAwardPrize: (amount, title, parts) => {
         const amt = Math.round(amount);
+        this.record('reward', amt, this.spinPlayId, { title, parts });
+        if (!amt) return;
         this.totalRewarded += amt;
         this.board.queuePayout(amt);
         this.pushToast(`🎉 ${title}！+${amt} 奖励币正从右上轨道吐出`);
         if (amt >= 30 || /JP|ALL|小玛丽|叠叠乐/.test(title)) {
-          const who = occupantId !== null ? `游客 ${occupantId}` : '玩家';
           this.announcements.push({
-            text: `🎉 ${who} 在 ${this.index + 1} 号机爆出「${title}」（+${amt} 币）！`,
+            text: `🎉 ${this.index + 1} 号机爆出「${title}」（+${amt} 币）！`,
             unit: this.index,
           });
         }
         this.touch();
       },
-      onResetJackpot: (jpKey) => {
-        this.jackpots[jpKey] = JP_BASE[jpKey] || 500;
+      getJackpots: () => this.jackpots.snapshot().map((cents) => cents / 100),
+      claimJackpot: key => {
+        const prize = this.jackpots.claim(key);
+        this.record('jackpot', prize, this.spinPlayId);
+        return prize;
       },
       onModeChange: (mode) => {
         this.board.allHolesActive = (mode === 'stacker');
         if (mode === 'mary' || mode === 'stacker') {
-          const who = occupantId !== null ? `游客 ${occupantId}` : '玩家';
+          const title = mode === 'mary' ? '触发小玛丽' : '触发叠叠乐';
+          this.record('bonus', 0, this.spinPlayId, { title });
           this.announcements.push({
-            text: `🎰 ${who} 在 ${this.index + 1} 号机触发了「${mode === 'mary' ? '小玛丽' : '叠叠乐'}」小游戏！`,
+            text: `🎰 ${this.index + 1} 号机${title}！`,
             unit: this.index,
           });
         }
@@ -161,12 +181,12 @@ class WorkerMachineUnit {
     });
 
     this.board = new BoardPhysics(this.effects, {
-      onBonusSpin: () => {
-        this.spinQueue++;
+      onBonusSpin: coin => {
+        this.queuedSpins.push(coin.playId);
         this.touch();
       },
       onEnterHole: (holeIdx, isLit, coin, hx, hy, isOutTriggered = false, duringReward = false) => {
-        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx);
+        this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx, coin.vy, coin.rot);
 
         if (this.screen.mode === 'stacker' && coin.isFreeStacker) {
           this.effects.burst(hx, hy, '#38f2ff', 14);
@@ -191,6 +211,16 @@ class WorkerMachineUnit {
         this.touch();
       },
     });
+    const saved = readMachineState(workerData.stateFile);
+    if (saved) restoreMachineState(this, saved);
+    else if (workerData.legacy) importMachineSeed(this, workerData.legacy);
+
+    for (const c of this.pusher.coins) {
+      const id = this._ensureCid(c);
+      this.lastSentPc.set(id, { x: r10(c.x), y: r10(c.y), z: r10(c.z), e: 0 });
+    }
+    this.lastSentTrayRev = this.pusher.trayRevision;
+    this.lastSentBasketRev = this.basketRevision;
   }
 
   _ensureCid(coin) {
@@ -203,8 +233,14 @@ class WorkerMachineUnit {
   }
 
   touch() {
-    this.lastActivityAt = Date.now();
     this.dirtyDynamic = true;
+    this.dirtyState = true;
+  }
+
+  saveState(force = false) {
+    if (!workerData.stateFile || (!force && !this.dirtyState)) return;
+    saveMachineState(workerData.stateFile, this);
+    this.dirtyState = false;
   }
 
   pushToast(text) {
@@ -225,76 +261,55 @@ class WorkerMachineUnit {
 
   get hasPendingPlay() {
     const { board, pusher } = this;
-    return this.spinQueue > 0 || this.screen.spinning || this.rewardActive ||
+    return (this.spinQueue > 0 && !this.waitingForResume) || this.screen.spinning || this.rewardActive ||
       board.feedQueue.length > 0 || board.coins.length > 0 || pusher.landingQueue.length > 0 ||
       pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
+      pusher.coins.some(c => c.z < -pusher.H || c.entryHeight > 0) ||
       pusher.pickupCoins.length > 0 || (pusher.dispenserQueue > 0 && !pusher.outletJammed);
   }
 
   isAwake(nowMs) {
-    return occupantId !== null || this.hasPendingPlay || (nowMs - this.lastActivityAt < 10000);
+    return machineShouldRun(this.hasPendingPlay, occupantId !== null, this.lastDropAt, nowMs);
+  }
+
+  get spinQueue() {
+    return this.queuedSpins.length + Number(this.restoredGrid !== null);
+  }
+
+  record(type, amount, id = null, details = {}) {
+    this.records.push({ type, amount, id, ...details });
   }
 
   accrueJackpot() {
-    const key = JP_KEYS[Math.floor(Math.random() * JP_KEYS.length)];
-    this.jackpots[key] += 0.5 + (Math.random() * 2 - 1) * 0.2;
+    const { index, cents } = jackpotContribution();
+    this.jackpots.add(index, cents);
+  }
+
+  startSpin(playId, forcedGrid = null) {
+    if (!this.screen.startSpin(forcedGrid)) return false;
+    this.spinPlayId = playId;
+    this.record('spins', 1, playId);
+    return true;
   }
 
   step(dt) {
     const rewardActive = this.rewardActive;
     this.board.update(dt, rewardActive, false);
-    this.screen.update(dt, this.pools, this.jackpots, this.board.payoutQueue);
-    if (this.spinQueue > 0 && !rewardActive && this.screen.startSpin()) {
-      this.spinQueue--;
+    this.screen.update(dt, this.pools, null, this.board.remainingRewardCoins());
+    if (this.spinQueue > 0 && !this.waitingForResume && !rewardActive &&
+        this.startSpin(this.restoredGrid ? null : this.queuedSpins[0], this.restoredGrid)) {
+      if (this.restoredGrid) this.restoredGrid = null;
+      else this.queuedSpins.shift();
     }
     this.pusher.update(dt, true);
-    this.dirtyDynamic = true;
+    this.touch();
   }
 
   handleCommand(action, payload = {}) {
     this.touch();
-    if (action === 'drop') {
-      if (this.screen.mode === 'stacker') {
-        if (this.screen.consumeStackerCoin()) {
-          this.board.spawnCoin('stacker');
-        }
-        return;
-      }
-      if (this.pusher.trayCount <= 0) {
-        this.pushToast('硬币槽已空！点击左下角「+100 补币」补充硬币槽');
-        return;
-      }
-      this.pusher.takeCoinFromTray();
-      this.totalInserted++;
-      this.accrueJackpot();
-      this.board.spawnCoin('normal');
-      return;
-    }
-
     if (action === 'wiper') {
       const locked = this.board.toggleWiperLock();
       this.pushToast(locked ? '🔒 雨刷已固定在当前角度' : '↔ 雨刷已恢复左右摇摆');
-      return;
-    }
-
-    if (action === 'refill') {
-      if (this.pusher.trayCount > 1500) {
-        this.pushToast('币槽已经堆满了，没法再补币');
-        return;
-      }
-      this.pusher.seedInitialTrayCoins(100);
-      this.pushToast('🪙 已向硬币槽补充 100 枚代币！');
-      this.pushSfx('win');
-      return;
-    }
-
-    if (action === 'collect') {
-      const count = Math.max(1, Math.min(10, Number(payload.count) || 3));
-      const moved = this.pusher.collectTrayToBasket(count);
-      if (moved > 0) {
-        this.basketRevision++;
-        this.pushSfx('collect');
-      }
       return;
     }
 
@@ -323,7 +338,7 @@ class WorkerMachineUnit {
       let bestIdx = 0;
       for (let i = 1; i < 8; i++) if (this.pools[i] > this.pools[bestIdx]) bestIdx = i;
       this.board.triggerDebugOutWarning(bestIdx);
-      this.pushToast(`⚠️ 「${SYMBOLS[bestIdx].name}」已亮满30次进入右侧 OUT 框！若硬币穿过该亮灯图案将被清零`);
+      this.pushToast(`⚠️ 「${SYMBOLS[bestIdx].name}」进入 OUT 预警，红灯后新投的普通币命中才清零`);
       return;
     }
     if (this.screen.mode !== 'slot') {
@@ -331,13 +346,14 @@ class WorkerMachineUnit {
       return;
     }
     if (act === 'spin') {
-      this.spinQueue++;
+      this.queuedSpins.push(occupantPlayId);
       return;
     }
     const forced = {
       'win-line':  [0, 0, 0, 2, 4, 6, 3, 5, 7],
       'win-diag':  [3, 2, 5, 6, 3, 7, 4, 0, 3],
       'win-multi': [4, 1, 6, 6, 6, 6, 6, 6, 6],
+      'all':       Array(9).fill(0),
       'jp1':       [0, 2, 3, MAGICIAN_INDEX, MAGICIAN_INDEX, MAGICIAN_INDEX, 4, 5, 6],
       'jp2':       [MAGICIAN_INDEX, MAGICIAN_INDEX, MAGICIAN_INDEX, 2, 4, 5, 6, 7, 0],
       'jp3':       [2, 3, 4, 5, 6, 7, MAGICIAN_INDEX, MAGICIAN_INDEX, MAGICIAN_INDEX],
@@ -349,20 +365,38 @@ class WorkerMachineUnit {
         this.pushToast('上一轮奖励流程尚未结束，结束后才能开始下一次抽奖');
         return;
       }
-      if (!this.screen.startSpin(forced)) {
+      if (!this.startSpin(occupantPlayId, forced)) {
         this.pushToast('滚轮正在旋转中，请稍候');
       }
     }
   }
 
-  drainBasket() {
-    const count = this.pusher.basketCoins.length;
-    if (count > 0) {
-      this.pusher.basketCoins.length = 0;
-      this.basketRevision++;
-      this.touch();
+  coinAction(action, reserved, playId) {
+    this.touch();
+    if (action === 'drop') {
+      if (this.screen.mode === 'stacker') {
+        if (this.screen.consumeStackerCoin()) {
+          this.lastDropAt = Date.now();
+          this.board.spawnCoin('stacker', playId);
+          this.record('free', 1, playId);
+        }
+        return { spentCarried: false };
+      }
+      if (!reserved && !this.pusher.takeCoinFromTray()) return { needsCarried: true };
+      this.lastDropAt = Date.now();
+      this.totalInserted++;
+      this.accrueJackpot();
+      this.board.spawnCoin('normal', playId);
+      this.record(reserved ? 'carried' : 'tray', 1, playId);
+      return { spentCarried: Boolean(reserved) };
     }
-    return count;
+    const amount = this.pusher.collectTrayToBasket(reserved);
+    if (amount) {
+      this.pusher.takeFromBasket(amount);
+      this.basketRevision++;
+      this.pushSfx('collect');
+    }
+    return { amount };
   }
 
   encodeBinaryFrame(fullCoins = false) {
@@ -383,10 +417,11 @@ class WorkerMachineUnit {
         alive.add(id);
         const qx = r10(c.x), qy = r10(c.y), qz = r10(c.z);
         const qe = Math.min(255, Math.max(0, Math.round((c.entryHeight || 0) / 2)));
+        const rotation = packedRotation(c);
         const prev = this.lastSentPc.get(id);
-        if (!prev || Math.abs(qx - prev.x) >= 5 || Math.abs(qy - prev.y) >= 5 || Math.abs(qz - prev.z) >= 4 || qe !== prev.e) {
+        if (!prev || Math.abs(qx - prev.x) >= 5 || Math.abs(qy - prev.y) >= 5 || Math.abs(qz - prev.z) >= 4 || qe !== prev.e || rotation !== prev.rotation) {
           pcList.push(c);
-          this.lastSentPc.set(id, { x: qx, y: qy, z: qz, e: qe });
+          this.lastSentPc.set(id, { x: qx, y: qy, z: qz, e: qe, rotation });
         }
       }
       for (const id of this.lastSentPc.keys()) {
@@ -405,7 +440,7 @@ class WorkerMachineUnit {
     const totalBytes =
       18 +
       2 + bc.length * 10 +
-      2 + pcList.length * 12 +
+      2 + pcList.length * 16 +
       2 + removedIds.length * 2 +
       2 + ic.length * 12 +
       2 + fc.length * 12 +
@@ -489,6 +524,10 @@ class WorkerMachineUnit {
       buf[o++] = Math.round(((c.rot || 0) % 6.283 + 6.283) % 6.283 * 40);
     }
 
+    for (const c of pcList) {
+      buf.writeInt32LE(packedRotation(c), o);
+      o += 4;
+    }
     return ab;
   }
 
@@ -523,21 +562,16 @@ class WorkerMachineUnit {
 
     return {
       pools: this.pools,
-      jp: [
-        Math.floor(this.jackpots.JP1),
-        Math.floor(this.jackpots.JP2),
-        Math.floor(this.jackpots.JP3),
-        Math.floor(this.jackpots.ALL),
-      ],
+      jp: this.jackpots.display(),
       st: [
         this.totalInserted, this.totalCollected, this.totalRewarded, this.totalSideLost,
         this.spinQueue, b.payoutQueue, p.dispenserQueue, p.outletJammed ? 1 : 0,
-        this.rewardActive ? 1 : 0,
+        this.rewardActive ? 1 : 0, this.isAwake(Date.now()) ? 1 : 0,
       ],
       bd: {
         lit: b.litSlots,
         all: b.allHolesActive ? 1 : 0,
-        out: b.currentOutSymbols,
+        out: b.currentOutSymbols, outPhase: b.outPhase,
         hf: b.holeFlash.map((v) => r100(v)),
       },
       sc: {
@@ -596,8 +630,9 @@ class WorkerMachineUnit {
 
     const ev = this.events.length ? this.events.splice(0) : null;
     const ann = this.announcements.length ? this.announcements.splice(0) : null;
+    const records = this.records.length ? this.records.splice(0) : null;
 
-    if (!dynAb && !trayAb && !basketAb && !meta && !ev && !ann) return;
+    if (!dynAb && !trayAb && !basketAb && !meta && !ev && !ann && !records) return;
 
     parentPort.postMessage({
       type: 'delta',
@@ -608,6 +643,7 @@ class WorkerMachineUnit {
       meta,
       ev,
       ann,
+      records,
       trayCount: this.pusher.trayCount,
       totalInserted: this.totalInserted,
       coinCount: this.pusher.coins.length,
@@ -636,6 +672,7 @@ class WorkerMachineUnit {
 
 const unit = new WorkerMachineUnit(unitIndex);
 unitRef = unit;
+unit.saveState(true);
 
 // 初始化完成：立刻推送全量快照给主线程缓存
 unit.emitFull(null);
@@ -673,6 +710,14 @@ const emitTimer = setInterval(() => {
   unit.emitDelta();
 }, 66);
 
+const stateTimer = setInterval(() => {
+  try {
+    unit.saveState();
+  } catch (error) {
+    console.error(`Unable to save machine ${unitIndex + 1}:`, error);
+  }
+}, 3000);
+
 parentPort.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'cmd') {
@@ -680,12 +725,21 @@ parentPort.on('message', (msg) => {
     unit.emitDelta();
   } else if (msg.type === 'occupant') {
     occupantId = msg.id;
-    if (occupantId !== null) unit.touch();
+    occupantPlayId = msg.playId;
+    if (occupantId === null) unit.lastDropAt = -Infinity;
+    else if (unit.waitingForResume) {
+      unit.waitingForResume = false;
+      unit.touch();
+    }
   } else if (msg.type === 'full_request') {
     unit.emitFull(msg.targetToken || null);
-  } else if (msg.type === 'drain_basket') {
-    const count = unit.drainBasket();
-    parentPort.postMessage({ type: 'basket_drained', i: unit.index, reqId: msg.reqId, count });
+  } else if (msg.type === 'coin_action') {
+    const result = unit.coinAction(msg.action, msg.reserved, msg.playId);
+    parentPort.postMessage({ type: 'coin_action', reqId: msg.reqId, ...result });
+    unit.emitDelta();
+  } else if (msg.type === 'restore_coins') {
+    unit.pusher.seedInitialTrayCoins(msg.count);
+    unit.touch();
     unit.emitDelta();
   } else if (msg.type === 'step_fast') {
     // 仅供自动化测试快进使用
@@ -699,6 +753,9 @@ parentPort.on('message', (msg) => {
   } else if (msg.type === 'shutdown') {
     clearInterval(physicsTimer);
     clearInterval(emitTimer);
-    process.exit(0);
+    clearInterval(stateTimer);
+    unit.emitDelta();
+    unit.saveState(true);
+    parentPort.close();
   }
 });

@@ -1,6 +1,6 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, LAYOUT as L, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js?v=3d34';
-import { shieldOutline } from './cabinet-art.js?v=3d34';
+import { CABINET, LAYOUT as L, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js?v=ledger1';
+import { shieldOutline } from './cabinet-art.js?v=out1';
 import {
   backPrint,
   topperArtTexture,
@@ -209,6 +209,7 @@ export function decal(parent, x, y, z, w, h, texture, transparent = false) {
     transparent,
     alphaTest: transparent ? 0.06 : 0,
     depthWrite: !transparent,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     toneMapped: false,
   });
   const part = mesh(parent, new T.PlaneGeometry(w, h), material, x, y, z);
@@ -279,6 +280,7 @@ function studs(parent, positions, radius, material) {
   const matrix = new T.Matrix4();
   positions.forEach(([x, y, z], i) => parts.setMatrixAt(i, matrix.makeTranslation(x, y, z)));
   parent.add(parts);
+  return parts;
 }
 
 export function buildCabinet(scene, board, pusher, displays, compact = false) {
@@ -371,6 +373,7 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
     paneGeom.setIndex([0, 1, 2, 2, 3, 0]);
     paneGeom.computeVertexNormals();
     const pane = mesh(frame, paneGeom, sideGlass, 0, 0, 0);
+    pane.renderOrder = 1;
     pane.castShadow = false;
 
     // 实拍图斜向前立柱：宽幅亚光银灰阳极氧化铝合金圆弧包边柱 + 顶部铸铝弯头
@@ -383,13 +386,13 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   box(frame, 0, headerY, 12, outer * 2, 78, 154, greenBody);
   box(frame, 0, headerY + 39, 14, outer * 2 + 4, 6, 158, alumTrim);
   box(frame, 0, headerY - 39, 14, outer * 2 + 4, 6, 158, alumTrim);
-  printedInsert(frame, print, 0, headerY, 90, outer * 2 - 22, 71,
+  const titlePane = printedInsert(frame, print.clone(), 0, headerY, 90, outer * 2 - 22, 71,
     [0,0,900,174]);
 
   // 额头下檐暖白照明灯珠排
   const bulbs = [];
   for (let i = 0; i < 19; i++) bulbs.push([-252 + i * 28, top + 2, 52]);
-  studs(frame, bulbs, 3.8, lamp);
+  const lampStrip = studs(frame, bulbs, 3.8, lamp.clone());
 
   // ==================== 4. 机顶拱形大皇冠招贴灯箱（1:1 还原图一顶部造型！） ====================
   for (const sign of [-1, 1]) {
@@ -405,11 +408,13 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   topperBack.rotation.y = Math.PI;
 
   const stageArt = shared.stageArt;
+  const topperScreens = [];
   for (const face of [topperFront, topperBack]) {
     const { width, height } = face.geometry.parameters;
     const screen = decal(face, 0, height*(.5 - TOPPER.screenCenterY/TOPPER.height), .45,
       width*TOPPER.screenWidth/TOPPER.width, height*TOPPER.screenHeight/TOPPER.height, stageArt);
     screen.name = '大魔术师顶屏';
+    topperScreens.push(screen);
   }
 
   const cutout = shared.cutout;
@@ -425,11 +430,11 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   const sx = L.SCREEN_X + L.SCREEN_W / 2 - L.W / 2;
   const sy = top - L.SCREEN_Y - L.SCREEN_H / 2;
   box(frame, sx, sy, 0, L.SCREEN_W + 26, L.SCREEN_H + 24, 9, brass);
-  decal(frame, sx, sy, 5, displays.lcd.width, displays.lcd.height, displays.lcd.texture);
+  const lcdPane = decal(frame, sx, sy, 6.1, displays.lcd.width, displays.lcd.height, displays.lcd.texture);
 
   const laneCenterY = top - L.HOLE_Y - L.HOLE_H / 2;
   box(frame, 0, laneCenterY, 0, 476, L.HOLE_H + 10, 10, brass);
-  decal(frame, 0, laneCenterY, 5.3, 472, L.HOLE_H + 8, displays.lanes.texture);
+  const lanePane = decal(frame, 0, laneCenterY, 6.2, 472, L.HOLE_H + 8, displays.lanes.texture);
 
   box(frame, 0, 62, 4, 472, 24, 8, brass);
   printedInsert(frame, print, 0, 62, 8.3, 469, 22,
@@ -505,9 +510,9 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   shieldOutline(outline, L.SPIN_W, L.SPIN_H, -1);
   mesh(shield, new T.ExtrudeGeometry(outline, { depth: 4, bevelEnabled: true,
     bevelSegments: 2, bevelSize: 1, bevelThickness: 1 }), blueEnamel, 0, 0, 0);
-  decal(shield, 0, 0, 5.3, L.SPIN_W + 12, L.SPIN_H + 12, displays.shield.texture, true);
+  const shieldFace = decal(shield, 0, 0, 5.3, L.SPIN_W + 12, L.SPIN_H + 12, displays.shield.texture, true);
 
-  const shieldGlow = new T.Mesh(new T.PlaneGeometry(L.SPIN_W*1.65,L.SPIN_H*1.85), shared.auraMat);
+  const shieldGlow = new T.Mesh(new T.PlaneGeometry(L.SPIN_W*1.65,L.SPIN_H*1.85), shared.auraMat.clone());
   shield.add(shieldGlow);
   shieldGlow.position.z = -2;
 
@@ -536,15 +541,16 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
     box(plate, i * 34, 4.5, 0.55, 16, 7.5, 1.6, dark);
   }
 
+  box(frame, 0, pz + pusher.R*.9 + .25, pusher.stripperDepth/2, hw*2, pusher.R*1.8-.5, pusher.stripperDepth, deckMetal);
   const sideWingY = Math.round(pz + 11);
   const trimPrint = shared.trimPrint;
   for (const sign of [-1, 1]) {
-    const lip = [[sign * hw, 0], [sign * (hw - pusher.R), knee], [sign * (frontWidth - pusher.R), front]];
+    const lip = pusher.wingLip(sign);
     const border = [[sign * (outer - 14), 0], ...lip, [sign * (outer - 14), front]];
     const uv = sign === -1
       ? [[1, 1], [166, 1], [160, 47], [17, 141], [1, 141]]
       : [[693, 1], [534, 1], [537, 75], [650, 199], [693, 199]];
-    slab(frame, border, sideWingY, 6, steel, { material: trimPrint, uv });
+    slab(frame, border, sideWingY, sideWingY - 6, steel, { material: trimPrint, uv });
     // 侧翼镀铬内沿立体金属包边（底部悬挑留出暗缝供侧挤硬币顺畅回收，完全还原真机图二！）
     const skirtH = 22;
     for (let i = 0; i < 2; i++) {
@@ -581,12 +587,13 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
     0, (glassTop + sillY) / 2, (foot + glassTopZ) / 2);
   pane.rotation.x = Math.atan2(glassTopZ - foot, glassTop - sillY);
   pane.castShadow = pane.receiveShadow = false;
+  pane.renderOrder = 2;
 
   const reflection = new T.Mesh(pane.geometry, shared.glints);
   reflection.position.copy(pane.position);
   reflection.rotation.copy(pane.rotation);
   reflection.position.z += 0.25;
-  reflection.renderOrder = 2;
+  reflection.renderOrder = 3;
   frame.add(reflection);
 
   // 实拍图前玻璃底沿：厚实硬朗的深黑色金属压边横条 + 顶沿银丝 + 一横排亮银螺丝
@@ -655,7 +662,7 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   }
 
   // 内凹乳白泛苹果绿柔光亚克力大灯板（顶部带绿色上檐映照渐变，100% 完整露出无遮挡！）
-  const lightPane = mesh(frame, new T.PlaneGeometry(lightBoxW + 4, lightBoxH + 4), shared.frontLightPanelMat, 0, lightCenterY, ledgeFrontZ - 10);
+  const lightPane = mesh(frame, new T.PlaneGeometry(lightBoxW + 4, lightBoxH + 4), shared.frontLightPanelMat.clone(), 0, lightCenterY, ledgeFrontZ - 10);
   lightPane.rotation.x = -0.10; // 微向内倾，完全还原实拍图内凹斜面大白灯板！
   void frontWhiteLamp;
 
@@ -772,7 +779,8 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   box(frame, lockX, lockY, pedFrontZ + 5.8, 3, 10, 1, blackTrim);
 
   // 按材质合并全部静态网格，将单台 Draw Call 从 ~115 压缩至 ~24，大幅提升移动端帧率！
-  mergeStaticCabinetMeshes(frame, new Set([...rulePlates, outletLampMesh]), compact);
+  const powerPanels = [titlePane, lcdPane, lanePane, lightPane, shieldFace, topperFront, topperBack, ...topperScreens];
+  mergeStaticCabinetMeshes(frame, new Set([...rulePlates, outletLampMesh, ...powerPanels]), compact);
 
-  return { wipers, plate, shield, shieldGlow, outletIndicator, rulePlates };
+  return { wipers, plate, shield, shieldGlow, outletIndicator, rulePlates, reflection, powerPanels, lampStrip };
 }

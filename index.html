@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="hall-server" content="" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=cloud1" />
+  <link rel="stylesheet" href="style.css?v=chat1" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -19,6 +19,10 @@
         <div class="stat-pill">
           <span class="stat-label">硬币槽</span>
           <span class="stat-val gold" id="ui-credits">200</span>
+        </div>
+        <div class="stat-pill" id="carried-stat" hidden>
+          <span class="stat-label">随身代币</span>
+          <span class="stat-val gold" id="ui-carried">0</span>
         </div>
         <div class="stat-pill">
           <span class="stat-label">入槽赢币</span>
@@ -44,6 +48,7 @@
       <div class="hud-actions">
         <button class="mini-btn" id="btn-leave-seat">起身离座</button>
         <button class="mini-btn" id="btn-sound" title="开关音效">🔊 音效</button>
+        <button class="mini-btn" id="btn-history" type="button" hidden>游玩记录</button>
         <button class="mini-btn" id="btn-rules" title="查看玩法规则">📖 规则</button>
         <button class="mini-btn accent" id="btn-debug-toggle" title="打开测试面板">🛠️ 调试</button>
       </div>
@@ -56,11 +61,12 @@
         <div class="canvas-stage" id="canvas-stage">
           <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
           <div id="hall-hud">
-            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">正在连接公共大厅…</span><button type="button" id="hall-solo" hidden>单人游玩</button></div></div></header>
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button></div></div></header>
             <div class="hall-controls"><span>WASD / 方向键移动</span></div>
             <div class="hall-prompt" aria-live="polite">
               <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
               <button type="button" id="hall-interact" hidden>坐下 <kbd>E</kbd></button>
+              <button type="button" id="hall-withdraw" hidden>取币 <kbd>E</kbd></button>
               <button type="button" id="hall-deposit" hidden>投币入卡 <kbd>E</kbd></button>
             </div>
             <div id="hall-pad" aria-label="移动人物">
@@ -71,7 +77,8 @@
             </div>
             <div class="hall-wallet" id="hall-wallet">
               <span>🧺 收币筐 <b id="hall-basket">0</b></span>
-              <span>💳 会员卡 <b id="hall-card">0</b></span>
+              <span>💳 账户 <b id="hall-card">0</b></span>
+              <span hidden>🪙 随身 <b id="hall-carried">0</b></span>
             </div>
           </div>
           <div class="cloud-switcher" id="cloud-switcher" hidden aria-label="云端三连机实时切换">
@@ -79,7 +86,28 @@
             <button type="button" class="unit-tab" data-unit="1">2号·空闲</button>
             <button type="button" class="unit-tab" data-unit="2">3号·空闲</button>
           </div>
+          <aside class="arcade-chat" id="arcade-chat" aria-label="联机聊天" hidden>
+            <button type="button" id="chat-toggle" aria-expanded="false" aria-controls="chat-panel">
+              聊天 <span id="chat-unread" hidden></span>
+            </button>
+            <section id="chat-panel" hidden>
+              <label class="chat-channel">
+                <span>频道</span>
+                <select id="chat-channel"><option value="">大厅</option></select>
+              </label>
+              <ol id="chat-log" aria-label="聊天消息" role="log" aria-live="polite" aria-relevant="additions"></ol>
+              <form id="chat-form">
+                <input id="chat-message" type="text" aria-label="聊天内容" placeholder="发给大厅…" maxlength="240" autocomplete="off" required>
+                <button id="chat-send" type="submit">发送</button>
+              </form>
+              <p id="chat-status" role="status" hidden></p>
+            </section>
+          </aside>
           <div class="announce-bar" id="announce-bar" aria-live="polite"></div>
+          <div class="machine-status">
+            <span id="machine-power" hidden>休眠 · 投币启动</span>
+            <span class="latency" data-latency>延时 —</span>
+          </div>
           <div class="scene-toolbar">
             <span>上下拖移视野 · 左右拖转角 · 滚轮缩放</span>
             <button type="button" id="btn-overview">查看整机</button>
@@ -144,10 +172,10 @@
         <div class="panel-card">
           <h3>🏆 四大奖池实时状态</h3>
           <div class="jp-grid">
-            <div class="jp-item jp1"><span>JP1 (中行魔术师)</span><strong id="side-jp1">535</strong></div>
-            <div class="jp-item jp2"><span>JP2 (上行魔术师)</span><strong id="side-jp2">1022</strong></div>
-            <div class="jp-item jp3"><span>JP3 (下行魔术师)</span><strong id="side-jp3">3270</strong></div>
-            <div class="jp-item jpall"><span>ALL (全盘奖)</span><strong id="side-jpall">3659</strong></div>
+            <div class="jp-item jp1"><span>JP1 (中行魔术师)</span><strong id="side-jp1">500</strong></div>
+            <div class="jp-item jp2"><span>JP2 (上行魔术师)</span><strong id="side-jp2">1000</strong></div>
+            <div class="jp-item jp3"><span>JP3 (下行魔术师)</span><strong id="side-jp3">3000</strong></div>
+            <div class="jp-item jpall"><span>ALL (全盘奖)</span><strong id="side-jpall">3500</strong></div>
           </div>
         </div>
 
@@ -185,9 +213,40 @@
 
 
 
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <h2 id="login-title">星光游戏厅</h2>
+    <form method="dialog" id="login-form">
+      <label>账号<input name="name" autocomplete="username" maxlength="32" required autofocus></label>
+      <label>游戏口令<input name="code" type="password" autocomplete="current-password" maxlength="96" required></label>
+      <button type="submit" id="btn-login" disabled>登录游戏厅</button>
+      <button type="button" id="btn-legacy-login" hidden>使用此浏览器的旧账户</button>
+      <p id="login-status" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="play-history-dialog" aria-labelledby="play-history-title">
+    <div class="history-header">
+      <h2 id="play-history-title">游玩记录</h2>
+      <form method="dialog"><button type="submit" aria-label="关闭游玩记录">关闭</button></form>
+    </div>
+    <div id="play-history-content"></div>
+  </dialog>
+
   <dialog id="plate-dialog" aria-label="机台规则图牌">
     <div class="plate-image"></div>
     <form method="dialog"><button type="submit" autofocus>关闭</button></form>
+  </dialog>
+
+  <dialog id="withdraw-dialog" aria-labelledby="withdraw-title">
+    <form method="dialog" class="deposit-close"><button type="submit" aria-label="关闭">✕</button></form>
+    <h2 id="withdraw-title">服务台取币</h2>
+    <div class="deposit-card"><span>账户余额</span><strong id="withdraw-balance">0</strong></div>
+    <form id="withdraw-form" class="withdraw-form">
+      <label for="withdraw-amount">取币数量</label>
+      <input id="withdraw-amount" type="number" inputmode="numeric" min="1" step="1" required />
+      <button type="submit" class="deposit-btn primary" id="withdraw-submit">确认取币</button>
+    </form>
+    <p class="deposit-tip" id="withdraw-status" role="status"></p>
   </dialog>
 
   <!-- 存币机：倒币、旋转数币、入卡 -->
@@ -224,9 +283,9 @@
       </div>
       <div class="modal-body">
         <ul>
-          <li><strong>右上导币轨道 & 刷子控制：</strong>代币从右上角口子滑入轨道滚向中央雨刷；点击「刷子摇摆/固定」（或按 <code>W</code> 键）可随时锁定刷子角度定投瞄准！</li>
-          <li><strong>钉阵与 BONUS SPIN</strong>　普通币的中心向下穿过蓝盾 <code>BONUS SPIN</code> 的中央区域时，会加入一次九宫格抽奖。派奖期间命中的抽奖会排队。</li>
-          <li><strong>八图案圆洞与右侧 OUT 机制：</strong>最下方 8 个图案圆洞每次随机点亮 2 个（可重合在同一个洞），正常游戏硬币穿过任一亮灯洞使该图案分数池 <code>+1</code>（上限 100，奖励期间图案不 <code>+1</code>），随后熄灭等待 <code>0.2</code> 秒再随机亮起下一组图案；任一图案每累计亮满 30 次后，下一次亮起时将显示在大屏右侧 <code>OUT</code> 框中，若硬币在此时穿过该亮灯图案，其分数池将被 <code>OUT</code> 清零！</li>
+          <li><strong>右上导币轨道 & 刷子控制：</strong>派奖期间也可投币，玩家币和奖励币共用右上轨道滚向中央雨刷；点击「刷子摇摆/固定」（或按 <code>W</code> 键）可随时锁定刷子角度定投瞄准！</li>
+          <li><strong>钉阵与 BONUS SPIN</strong>　普通币向下经过蓝盾 <code>BONUS SPIN</code> 时，整个币宽须落在开口内，才会加入一次九宫格抽奖。派奖期间命中的抽奖会排队。</li>
+          <li><strong>八图案圆洞与右侧 OUT 机制：</strong>最下方 8 个图案圆洞每次随机点亮 2 个（可重合在同一个洞），正常游戏硬币穿过任一亮灯洞使该图案分数池 <code>+1</code>（上限 100，奖励期间图案不 <code>+1</code>），随后熄灭等待 <code>0.2</code> 秒再随机亮起下一组图案；每个实际亮起的图案独立有 1% 概率成为 OUT，同一图案只抽一次。抽中时，右侧 OUT 框先黄灯预警 1.5 秒，再转红灯。只有红灯后新投的普通币命中同一轮的警示图案，才会将该图案分数清零。派奖时 OUT 暂停。</li>
           <li><strong>九宫格连线算分：</strong>
             <ul>
               <li>横向 3 连：<code>该图案当前累积分数 × 1</code></li>
@@ -247,6 +306,13 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=cloud2"></script>
+  <script>
+    if (!new URLSearchParams(location.search).has('solo')) {
+      const login = document.getElementById('login-dialog');
+      login.addEventListener('cancel', event => event.preventDefault());
+      login.showModal();
+    }
+  </script>
+  <script type="module" src="js/main.js?v=jp1"></script>
 </body>
 </html>

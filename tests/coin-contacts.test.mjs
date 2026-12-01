@@ -5,8 +5,9 @@ import test from 'node:test';
 globalThis.Image = class { decode() { return new Promise(() => {}); } };
 globalThis.document = { createElement: () => ({}) };
 globalThis.window = {};
+const { CenterScreen } = await import('../js/screen.js');
 const { BoardPhysics, EffectsLayer, PusherPhysics } = await import('../js/physics.js');
-const { LAYOUT, WIPER_PIVOT_OFFSET, WIPER_RADIUS, WIPER_HUB_RADIUS } = await import('../js/config.js');
+const { CABINET, LAYOUT, WIPER_PIVOT_OFFSET, WIPER_RADIUS, WIPER_HUB_RADIUS, machineShouldRun } = await import('../js/config.js');
 
 function armOverlap(coin, board, sign) {
   const x = coin.x - LAYOUT.W / 2 - sign * WIPER_PIVOT_OFFSET;
@@ -99,19 +100,237 @@ test('fast side impact cannot cross a locked wiper within one frame', () => {
   assert.ok(c.x <= LAYOUT.W/2 + WIPER_PIVOT_OFFSET - WIPER_RADIUS - c.r + 1);
 });
 
-test('repeated drops into one crowded deck lane preserve the thickness of the stack', () => {
-  const p = new PusherPhysics({});
-  for (let frame = 0; frame < 540; frame++) {
-    if (frame % 9 === 0) p.dropCoinFromTop(300);
+function inclination(coin) {
+  const {x,z} = coin.q;
+  return Math.acos(Math.min(1, Math.abs(1 - 2*(x*x + z*z))));
+}
+
+test('centred coins retain their thickness and a coin spanning two heights rests at an angle', () => {
+  const p = new PusherPhysics({}, 0);
+  const column = Array.from({length:5}, (_,i) => p.makeCoin(-100,320,i*(p.H+.8)));
+  const base = p.makeCoin(0,320,0);
+  const bridge = p.makeCoin(1.42*p.R,320,p.H+2);
+  p.coins = [...column,base,bridge];
+  for (let i=0; i<150; i++) p.update(1/60);
+  for (let i=1; i<column.length; i++) {
+    assert.ok(Math.abs(column[i].z-column[i-1].z-p.H) < .4);
+    assert.ok(inclination(column[i]) < .09);
+  }
+  assert.ok(inclination(bridge) > .08 && inclination(bridge) < .24);
+  assert.ok(bridge.z > 1 && bridge.z < p.H);
+});
+
+test('a supported overhang stays put and an unsupported coin tips into the front sensor once', () => {
+  const p = new PusherPhysics({}, 0);
+  const safe = p.makeCoin(85,CABINET.deckFront-5,0);
+  const tipping = p.makeCoin(0,CABINET.deckFront+3,0);
+  p.coins = [safe,tipping];
+  let leaning = false, vertical = false;
+  for (let i=0; i<150; i++) {
     p.update(1/60);
-    for (let i = 0; i < p.coins.length; i++) {
-      const a = p.coins[i];
-      for (let j = i+1; j < p.coins.length; j++) {
-        const b = p.coins[j];
-        if (Math.hypot(a.x-b.x,a.y-b.y) < 2*p.R-.2) {
-          assert.ok(Math.abs(a.z-b.z) >= p.H-1e-6);
-        }
-      }
+    if (p.coins.includes(tipping)) {
+      leaning ||= tipping.z > -4 && inclination(tipping) > .25;
+      vertical ||= inclination(tipping) > 1.1;
     }
   }
+  assert.ok(leaning && vertical);
+  assert.ok(inclination(safe) < .06);
+  assert.deepEqual(p.coins,[safe]);
+  assert.equal(p.trayCount,1);
+  assert.equal(p.sideLostCount,0);
+});
+
+test('repeated drops into one crowded deck lane conserve every coin and produce finite rigid poses', () => {
+  const p = new PusherPhysics({},0);
+  const count = p.coins.length;
+  for (let frame=0; frame<540; frame++) {
+    if (frame%9 === 0) p.dropCoinFromTop(300);
+    p.update(1/60);
+    for (const c of p.coins) {
+      assert.ok(Number.isFinite(c.x+c.y+c.z));
+      assert.ok(Math.abs(Math.hypot(c.q.x,c.q.y,c.q.z,c.q.w)-1) < .001);
+    }
+    assert.equal(p.coins.length+p.landingQueue.length+p.fallingCoins.length+
+      p.dispenserQueue+p.trayCount+p.sideLostCount,count+1+Math.floor(frame/9));
+  }
+});
+
+test('a forward stroke pushes a packed row through to its front coin', () => {
+  for (const compact of [false, true]) {
+    const p = new PusherPhysics({}, 0);
+    const row = Array.from({ length: 6 }, (_, i) =>
+      p.makeCoin(0, p.pusherY + p.R + i * 2 * p.R, 0));
+    p.coins = [...row];
+    const front = row.at(-1);
+    const startY = front.y;
+    for (let frame = 0; frame < 60; frame++) {
+      p.update(1 / 60, compact);
+      assert.ok(row.every(c => c.z < .01), 'same-layer coins stay flat when compressed');
+    }
+    assert.ok(front.y - startY > 28, 'the leading coin receives most of the 32-unit stroke');
+  }
+});
+
+test('sleep is based on the last accepted drop, with pending play taking precedence', () => {
+  assert.equal(machineShouldRun(false, true, -Infinity, 1500), false);
+  assert.equal(machineShouldRun(false, true, 1500, 61499), true);
+  assert.equal(machineShouldRun(false, true, 1500, 61500), false);
+  assert.equal(machineShouldRun(false, false, 1500, 1501), false);
+  assert.equal(machineShouldRun(true, false, 1500, 95000), true);
+});
+
+
+test('stacker coins keep priority when ordinary coins are queued', () => {
+  const board = new BoardPhysics(new EffectsLayer(), {});
+  board.spawnCoin('normal', 'normal-play');
+  board.queuePayout(5);
+  board.spawnCoin('stacker', 'bonus-play');
+  board.update(1 / 60, true);
+  assert.equal(board.coins[0].isFreeStacker, true);
+  assert.equal(board.coins[0].playId, 'bonus-play');
+  assert.equal(board.feedQueue[0].mode, 'normal');
+});
+
+test('SPIN requires the coin to fit inside the opening at the crossing', () => {
+  for (const [offset, expected] of [[0, 1], [34, 0]]) {
+    let hits = 0;
+    const board = new BoardPhysics(new EffectsLayer(), { onBonusSpin: () => hits++ });
+    board.spinSpeed = 0;
+    board.spawnCoin();
+    board.feedCoin();
+    const coin = board.coins[0];
+    const scale = coin.body.getPosition().x / coin.x;
+    for (let body = board.world.getBodyList(); body;) {
+      const next = body.getNext();
+      if (body.isStatic()) board.world.destroyBody(body);
+      body = next;
+    }
+    coin.x = board.spinX + offset;
+    coin.y = LAYOUT.SPIN_Y - 3;
+    coin.body.setPosition({ x: coin.x * scale, y: coin.y * scale });
+    coin.body.setLinearVelocity({ x: 0, y: 800 * scale });
+    board.update(1 / 60);
+    assert.ok(coin.y > LAYOUT.SPIN_Y);
+    assert.equal(hits, expected);
+  }
+});
+
+
+test('ordinary coins run through the board while a long payout is still issuing', () => {
+  const landed = [];
+  const board = new BoardPhysics(new EffectsLayer(), {
+    onEnterHole: (_, __, coin) => {
+      if (!coin.isRewardCoin) landed.push([coin.playId, board.payoutQueue]);
+    },
+  });
+  board.queuePayout(180);
+  for (let i = 0; i < 6; i++) board.spawnCoin('normal', i);
+  for (let frame = 0; frame < 600 && landed.length < 6; frame++) board.update(1 / 60, true);
+  assert.deepEqual(landed.map(([id]) => id).sort(), [0, 1, 2, 3, 4, 5]);
+  assert.ok(landed.every(([, remaining]) => remaining > 0));
+});
+
+
+test('a Little Mary draw runs for approximately 70 percent of its original duration', () => {
+  const screen = new CenterScreen({});
+  screen.startMaryGame();
+  screen.mary.stepsLeft = 20;
+  const pools = new Array(8).fill(12);
+  let duration = 0;
+  while (screen.mary.phase === 'spin' && duration < 5) {
+    screen.updateMary(1 / 40, pools);
+    duration += 1 / 40;
+  }
+  const original = 6 * .065 + 7 * .12 + 4 * .21 + 3 * .34;
+  assert.ok(Math.abs(duration - original * .7) <= 1 / 40 + .0001);
+});
+
+test('OUT protects coins already inserted across warning, payout and reroll', () => {
+  const board = new BoardPhysics(new EffectsLayer(), {});
+  const insert = () => { board.spawnCoin(); return board.feedQueue.at(-1); };
+  const before = insert();
+  board.setLitPair(3,4,3);
+  assert.equal(board.litHoles.size,2);
+  assert.deepEqual(board.currentOutSymbols,[3]);
+  const during = insert();
+  const advance = (frames, reward=false) => {
+    for (let i=0;i<frames;i++) board.update(1/60,reward);
+  };
+  // Hold the original entries aside to exercise the admission time independently of rail congestion.
+  board.feedQueue = [];
+  advance(89);
+  assert.equal(board.outPhase,'warning');
+  advance(2);
+  assert.equal(board.outPhase,'armed');
+  const armed = insert();
+  assert.ok(!board.canTriggerOut(before,3) && !board.canTriggerOut(during,3));
+  assert.ok(board.canTriggerOut(armed,3));
+  assert.ok(!board.canTriggerOut(armed,board.litSlots[1]));
+  board.feedCoin();
+  assert.ok(board.canTriggerOut(board.coins[0],3));
+  assert.ok(!board.canTriggerOut({...armed,isRewardCoin:true},3));
+  assert.ok(!board.canTriggerOut({...armed,isFreeStacker:true},3));
+  advance(1,true);
+  assert.equal(board.outPhase,'paused');
+  advance(1);
+  assert.equal(board.outPhase,'warning');
+  advance(90);
+  assert.ok(!board.canTriggerOut(armed,3));
+  const fromLastRound = insert();
+  board.setLitPair(3,4,3);
+  assert.deepEqual(board.currentOutSymbols,[3]);
+  assert.ok(!board.canTriggerOut(fromLastRound,3));
+});
+
+test('a dense bed keeps elapsed time, tips a front coin, and retains all payouts', () => {
+  const p = new PusherPhysics({},0);
+  const seed = p.coins.filter(c => Math.abs(c.x) > p.R*2 || c.y < CABINET.deckFront-p.R*3);
+  p.coins = Array.from({length:4}, (_,layer) => seed.map(c => ({
+    ...c,z:c.z+layer*(p.H+1.5),
+  }))).flat();
+  const lip = p.makeCoin(0,CABINET.deckFront+4,0);
+  p.coins.push(lip);
+  const total = p.coins.length;
+  assert.ok(total > 440);
+  let tipped = false;
+  for (let tick=0; tick<80; tick++) {
+    p.update(1/40);
+    if (p.coins.includes(lip) && lip.q) tipped ||= inclination(lip) > .6;
+  }
+  assert.ok(tipped && !p.coins.includes(lip));
+  assert.ok(Math.abs(p.pusherTime-2) < 1e-8 && p.deckRemainder < 1/24);
+  assert.equal(total,p.coins.length+p.dispenserQueue+p.fallingCoins.length+p.trayCount+p.sideLostCount);
+});
+
+test('OUT samples each physical lamp once with an exact one-percent cutoff', t => {
+  const board = new BoardPhysics(new EffectsLayer(), {});
+  const rolls = [.00999, .01, 0, .001, .02, 0];
+  t.mock.method(Math,'random',() => { assert.ok(rolls.length); return rolls.shift(); });
+  board.setLitPair(2,5);
+  assert.deepEqual(board.currentOutSymbols,[2]);
+  board.setLitPair(2,5);
+  assert.deepEqual(board.currentOutSymbols,[2,5]);
+  board.setLitPair(3,3);
+  assert.deepEqual(board.currentOutSymbols,[]);
+  board.setLitPair(3,3);
+  assert.deepEqual(board.currentOutSymbols,[3]);
+  assert.equal(rolls.length,0);
+});
+
+test('the deck receives board momentum and plays impact on support contact', () => {
+  let impacts=0;
+  const p = new PusherPhysics({onDeckContact:()=>impacts++},0);
+  p.coins=[];
+  p.dropCoinFromTop(280,'silver',-60,350,1);
+  const coin=p.coins[0];
+  assert.equal(coin.vx,-60);
+  assert.equal(coin.vz,-350);
+  assert.equal(impacts,0);
+  for (let i=0;i<120;i++) p.update(1/60);
+  assert.equal(impacts,1);
+  assert.equal(coin.entryHeight,0);
+  assert.ok(Number.isFinite(coin.q.w));
+  const start=p.pusherY;
+  for (let i=0;i<222;i++) p.update(1/60);
+  assert.ok(Math.abs(p.pusherY-start)<.001);
 });

@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes, createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Accounts } from '../server/accounts.mjs';
+import { PlayLedger } from '../server/play-ledger.mjs';
+import { SERVICE } from '../js/service-layout.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
 
 function connectWS(url) {
@@ -43,7 +50,7 @@ function connectWS(url) {
 }
 
 test('multi-core cloud arcade streams binary delta frames, blocks unauthorized cmds, and broadcasts jackpots', async () => {
-  const app = createCloudServer({ host: '127.0.0.1', port: 0 });
+  const app = createCloudServer({ host: '127.0.0.1', port: 0, allowDebug: true });
   await app.ready;
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
@@ -58,8 +65,10 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     const w1 = await ws1.nextMsg((m) => !m._bin && m.type === 'welcome');
     assert.equal(w1.cloud, true);
     assert.equal(w1.machines.length, 3);
+    assert.ok(w1.machines.every(m => m.meta.st[9] === 0));
     const trayInit = await ws1.nextMsg((m) => m._bin && m.view.getUint8(0) === 0x02 && m.view.getUint8(1) === 0);
-    assert.equal(trayInit.view.getUint16(6, true), 200);
+    assert.equal(trayInit.view.getUint16(6, true), 0);
+    assert.deepEqual(w1.wallet, { balance: 200, carried: 0, basket: 0 });
 
     ws2.send(JSON.stringify({ type: 'join', token: '', instance: 'p2' }));
     const w2 = await ws2.nextMsg((m) => !m._bin && m.type === 'welcome');
@@ -68,6 +77,16 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
 
     // 游客 1 移动到 1 号机附近并入座
     const g1 = app.arcade.guests.get(w1.token);
+    ws1.send(JSON.stringify({ type: 'withdraw', amount: 50 }));
+    assert.equal((await ws1.nextMsg(m => m.type === 'service_error')).type, 'service_error');
+    g1.x = SERVICE.counter.x;
+    g1.z = SERVICE.counter.z + 300;
+    ws1.send(JSON.stringify({ type: 'withdraw', amount: 201 }));
+    await ws1.nextMsg(m => m.type === 'service_error');
+    ws1.send(JSON.stringify({ type: 'withdraw', amount: 50 }));
+    assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
+      { balance: 150, carried: 50, basket: 0 });
+    await ws1.nextMsg(m => m.type === 'withdrawn');
     g1.x = -1000; g1.z = 900;
     ws1.send(JSON.stringify({ type: 'sit', seat: 0 }));
     const seat1 = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
@@ -77,6 +96,7 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     ws2.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'drop' }));
     await new Promise((r) => setTimeout(r, 140));
     assert.equal(app.arcade.unitCache[0].totalInserted, 0, 'spectator must not operate occupied machine');
+    assert.equal(app.arcade.unitCache[0].meta.st[9], 0, 'an occupied seat alone does not start the machine');
 
     // 游客 1 投币 + 锁雨刷，游客 2 实时同步
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'drop' }));
@@ -99,7 +119,8 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     assert.equal(seenDropOnP2, true, 'spectator should see player 1 coin drop in real time');
     assert.equal(seenWiperLockOnP2, true, 'spectator should see player 1 wiper lock in binary frame');
     assert.ok(deltaBytes < 3000, `binary delta frame should stay compact (<3KB), got ${deltaBytes}B`);
-    assert.equal(app.arcade.unitCache[0].trayCount, 199);
+    assert.equal(app.arcade.wallet(g1).carried, 49);
+    assert.equal(app.arcade.wallet(app.arcade.guests.get(w2.token)).balance, 200);
 
     // 触发大奖并通过 Worker 并行快进验证全厅播报
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'debug', payload: { act: 'jp1' } }));
@@ -107,11 +128,24 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     await app.arcade.fastStepUnit(0, 240, 1 / 40);
     const annTick = await ws2.nextMsg((m) => !m._bin && m.type === 'cloud_tick' && Array.isArray(m.ann) && m.ann.length > 0, 2500);
     assert.match(annTick.ann[0].text, /1 号机/);
+    app.arcade.workers[0].postMessage({ type: 'restore_coins', count: 3 });
+    ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'collect', payload: { count: 3 } }));
+    const received = await ws1.nextMsg(m => m.type === 'wallet' && m.wallet.basket === 3);
+    assert.deepEqual(received.wallet, { balance: 150, carried: 49, basket: 3 });
+    assert.equal(app.arcade.wallet(app.arcade.guests.get(w2.token)).basket, 0);
 
     // 离座后状态完整保留
     ws1.send(JSON.stringify({ type: 'stand' }));
     const stood = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
     assert.equal(stood.seat, null);
+    ws1.send(JSON.stringify({ type: 'drain_basket' }));
+    await ws1.nextMsg(m => m.type === 'service_error');
+    g1.x = SERVICE.deposit.x;
+    g1.z = SERVICE.deposit.z + 300;
+    ws1.send(JSON.stringify({ type: 'drain_basket' }));
+    assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
+      { balance: 153, carried: 49, basket: 0 });
+    assert.equal((await ws1.nextMsg(m => m.type === 'basket_drained')).amount, 3);
     assert.ok(app.arcade.unitCache[0].totalInserted >= 1);
   } finally {
     ws1?.close();
@@ -126,7 +160,7 @@ test('multi-core workers execute 3 machines in parallel without blocking main ev
   try {
     for (let i = 0; i < 3; i++) {
       for (let k = 0; k < 5; k++) {
-        app.arcade.workers[i].postMessage({ type: 'cmd', action: 'drop' });
+        app.arcade.workers[i].postMessage({ type: 'coin_action', action: 'drop', reserved: 1 });
       }
     }
     await new Promise((r) => setTimeout(r, 60));
@@ -151,6 +185,277 @@ test('multi-core workers execute 3 machines in parallel without blocking main ev
     assert.ok(wallMs < 350, `3 parallel workers 1s sim wall clock should be < 350ms, got ${wallMs.toFixed(1)}ms`);
     assert.ok(maxLoopLag < 60, `main thread event loop must remain unblocked, got ${maxLoopLag.toFixed(1)}ms lag`);
   } finally {
+    await app.close();
+  }
+});
+
+
+test('account balance persists across server instances and is private', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'coin-accounts-'));
+  try {
+    const file = join(dir, 'accounts.json');
+    const key = randomBytes(32).toString('hex');
+    let store = new Accounts(file);
+    const first = store.open(key);
+    assert.deepEqual(store.state(first), { balance: 200, carried: 0, basket: 0 });
+    store.change(first, -25, 25);
+    store.change(first, 0, -1, 3);
+    store = new Accounts(file);
+    assert.equal(store.open(key), first);
+    assert.deepEqual(store.state(first), { balance: 175, carried: 24, basket: 3 });
+    const other = store.open(randomBytes(32).toString('hex'));
+    assert.deepEqual(store.state(other), { balance: 200, carried: 0, basket: 0 });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('login gates the lobby and echoes latency probes for authenticated accounts', async () => {
+  const code = randomBytes(18).toString('base64url');
+  const invites = { 'test-player': createHash('sha256').update(code).digest('hex') };
+  const app = createCloudServer({ requireLogin: true, invites });
+  await app.ready;
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = `ws://127.0.0.1:${app.server.address().port}/ws`;
+  const clients = [];
+  async function join(payload) {
+    const ws = await connectWS(url);
+    clients.push(ws);
+    ws.send(JSON.stringify({ type: 'join', ...payload }));
+    return ws;
+  }
+  try {
+    const denied = await join({ accountKey: randomBytes(32).toString('hex') });
+    await denied.nextMsg(m => m.type === 'login_error');
+    const accepted = await join({ login: { name: 'test-player', code } });
+    const welcome = await accepted.nextMsg(m => m.type === 'welcome');
+    assert.equal(welcome.account, 'test-player');
+    assert.deepEqual(welcome.wallet, { balance: 200, carried: 0, basket: 0 });
+    accepted.send(JSON.stringify({ type: 'ping', seq: 37 }));
+    assert.deepEqual(await accepted.nextMsg(m => m.type === 'pong'), { type: 'pong', seq: 37 });
+    const forged = await join({ token: welcome.token, login: { name: 'test-player', code: 'wrong' } });
+    await forged.nextMsg(m => m.type === 'login_error');
+    assert.equal(app.arcade.guests.size, 1);
+
+    const legacyKey = randomBytes(32).toString('hex');
+    app.arcade.accounts.change(app.arcade.accounts.open(legacyKey), -17, 17);
+    const legacy = await join({ accountKey: legacyKey });
+    assert.deepEqual((await legacy.nextMsg(m => m.type === 'welcome')).wallet,
+      { balance: 183, carried: 17, basket: 0 });
+  } finally {
+    for (const ws of clients) ws.close();
+    await app.close();
+  }
+});
+
+
+test('tray coins can be replayed with no carried coins, and take priority during a burst', async () => {
+  const app = createCloudServer({ traySeeds: [2] });
+  await app.ready;
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const ws = await connectWS(`ws://127.0.0.1:${app.server.address().port}/ws`);
+  const send = msg => ws.send(JSON.stringify(msg));
+  const drop = () => send({ type: 'cmd', unit: 0, action: 'drop' });
+  try {
+    send({ type: 'join' });
+    const welcome = await ws.nextMsg(m => m.type === 'welcome');
+    const guest = app.arcade.guests.get(welcome.token);
+    const machine = app.arcade.unitCache[0];
+    assert.equal(machine.trayCount, 2);
+    guest.x = -1000;
+    guest.z = 900;
+    send({ type: 'sit', seat: 0 });
+    assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, 0);
+
+    drop();
+    await ws.nextMsg(m => m.type === 'cloud_tick' && m.u.some(u => u.i === 0 && u.meta?.st[0] === 1));
+    assert.equal(machine.trayCount, 1);
+    assert.deepEqual(app.arcade.wallet(guest), { balance: 200, carried: 0, basket: 0 });
+
+    app.arcade.accounts.change(guest.accountId, -1, 1);
+    drop();
+    drop();
+    await ws.nextMsg(m => m.type === 'cloud_tick' && m.u.some(u => u.i === 0 && u.meta?.st[0] === 3));
+    assert.equal(machine.trayCount, 0);
+    assert.deepEqual(app.arcade.wallet(guest), { balance: 199, carried: 0, basket: 0 });
+
+    drop();
+    assert.equal((await ws.nextMsg(m => m.type === 'drop_unfunded')).unit, 0);
+    assert.equal(machine.totalInserted, 3);
+  } finally {
+    ws.close();
+    await app.close();
+  }
+});
+
+
+test('three workers claim a common jackpot, reset only the winner, and persist its logs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcade-ledger-'));
+  const ledgerFile = join(dir, 'plays.jsonl');
+  const app = createCloudServer({ ledgerFile, allowDebug: true });
+  let ws1, ws2;
+  try {
+    await app.ready;
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const url = `ws://127.0.0.1:${app.server.address().port}/ws`;
+    ws1 = await connectWS(url);
+    ws2 = await connectWS(url);
+    const send = (ws, msg) => ws.send(JSON.stringify(msg));
+    async function seat(ws, seat, x) {
+      send(ws, { type: 'join' });
+      const welcome = await ws.nextMsg(m => m.type === 'welcome');
+      const g = app.arcade.guests.get(welcome.token);
+      g.x = x;
+      g.z = 900;
+      send(ws, { type: 'sit', seat });
+      assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, seat);
+      return g;
+    }
+    const a = await seat(ws1, 0, -1000);
+    const b = await seat(ws2, 1, 0);
+    const playA = a.playId;
+    const playB = b.playId;
+    app.arcade.jackpots.add(0, 7500);
+    app.arcade.jackpots.add(1, 9900);
+    app.arcade.jackpots.add(3, 2300);
+    send(ws1, { type: 'cmd', unit: 0, action: 'debug', payload: { act: 'jp1' } });
+    send(ws2, { type: 'cmd', unit: 1, action: 'debug', payload: { act: 'jp1' } });
+    // A delayed prize must still belong to the session that spun the reels.
+    send(ws1, { type: 'stand' });
+    await ws1.nextMsg(m => m.type === 'seat' && m.seat === null);
+    await ws2.nextMsg(m => m.type === 'cloud_tick' && m.u?.some(u => u.i === 1 && u.meta?.sc.sp));
+    await Promise.all([0, 1].map(i => app.arcade.fastStepUnit(i, 230, 1 / 40)));
+    assert.deepEqual(app.arcade.jackpots.display(), [500, 1099, 3000, 3523]);
+    const left = app.arcade.ledger.rewards(a.accountId, playA).rewards;
+    const right = app.arcade.ledger.rewards(b.accountId, playB).rewards;
+    assert.deepEqual([...left, ...right].map(r => r.amount).sort(), [500, 575]);
+
+    app.arcade.workers[2].postMessage({ type: 'cmd', action: 'debug', payload: { act: 'all' } });
+    await app.arcade.fastStepUnit(2, 230, 1 / 40);
+    assert.deepEqual(app.arcade.jackpots.display(), [500, 1099, 3000, 3500]);
+    const reopened = new PlayLedger(ledgerFile, 3);
+    assert.deepEqual(reopened.jackpots, [50000, 109900, 300000, 350000]);
+    assert.equal(reopened.history(a.accountId).sessions[0].counts.awarded, left[0].amount);
+    assert.ok(reopened.history(a.accountId).sessions[0].endedAt);
+    assert.ok(reopened.totals[2].awarded > 3523);
+
+    send(ws2, { type: 'play_rewards', id: playA });
+    assert.equal((await ws2.nextMsg(m => m.type === 'play_rewards')).data, null);
+    send(ws1, { type: 'play_history' });
+    const history = (await ws1.nextMsg(m => m.type === 'play_history')).data;
+    assert.equal(history.sessions[0].id, playA);
+    assert.equal(history.totals.length, 3);
+  } finally {
+    ws1?.close();
+    ws2?.close();
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('a server restart restores machine state, in-flight coins, minigames and the shared bank', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcade-machine-state-'));
+  const options = { machineStateDir: dir, ledgerFile: join(dir, 'plays.jsonl'), allowDebug: true };
+  let app = createCloudServer({ ...options, traySeeds: [5], spinSeeds: [0, 0, 7] });
+  try {
+    await app.ready;
+    const workers = app.arcade.workers;
+    app.arcade.jackpots.add(1, 2200);
+    workers[0].postMessage({ type: 'cmd', action: 'debug', payload: { act: 'boost-pools' } });
+    workers[0].postMessage({ type: 'cmd', action: 'wiper' });
+    workers[0].postMessage({ type: 'cmd', action: 'debug', payload: { act: 'jp1' } });
+    workers[1].postMessage({ type: 'cmd', action: 'debug', payload: { act: 'mary' } });
+    await Promise.all([0, 1].map(i => app.arcade.fastStepUnit(i, 236, 1 / 40)));
+    await app.close();
+    app = null;
+
+    const file = i => join(dir, `machine-${i}.json`);
+    const previous = await Promise.all([1, 2, 3].map(async i => JSON.parse(await readFile(file(i), 'utf8'))));
+    assert.ok(previous[0].pusher.trayCoins.length >= 5);
+    assert.ok(previous[0].board.payoutQueue > 0);
+    assert.ok(previous[0].board.coins.some(c => c.coin.isRewardCoin));
+    assert.equal(previous[0].board.wiperLocked, true);
+    assert.equal(previous[1].screen.mode, 'mary');
+    assert.equal(previous[2].unit.queuedSpins.length, 7);
+
+    app = createCloudServer(options);
+    await app.ready;
+    const [first, , third] = app.arcade.unitCache;
+    assert.deepEqual(first.meta.pools, previous[0].unit.pools);
+    assert.ok(first.trayCount >= previous[0].pusher.trayCoins.length);
+    assert.ok(first.meta.st[5] > 0);
+    assert.equal(third.meta.st[4], 7);
+    assert.equal(third.meta.st[9], 0);
+    assert.deepEqual(app.arcade.jackpots.display(), [500, 1022, 3000, 3500]);
+
+    const reopened = await Promise.all([1, 2].map(async i => JSON.parse(await readFile(file(i), 'utf8'))));
+    assert.deepEqual(reopened[0].pusher.trayCoins, previous[0].pusher.trayCoins);
+    assert.equal(reopened[0].board.payoutQueue, previous[0].board.payoutQueue);
+    assert.deepEqual(reopened[0].board.coins, previous[0].board.coins);
+    assert.deepEqual(reopened[1].screen.mary, previous[1].screen.mary);
+  } finally {
+    if (app) await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('hall chat broadcasts, while direct messages are delivered only to their two players', async () => {
+  const names = ['alice', 'bobby', 'visitor', 'later'];
+  const code = randomBytes(18).toString('base64url');
+  const verifier = createHash('sha256').update(code).digest('hex');
+  const invites = Object.fromEntries(names.map(name => [name, verifier]));
+  const app = createCloudServer({ requireLogin: true, invites });
+  const clients = [];
+  try {
+    await app.ready;
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const url = `ws://127.0.0.1:${app.server.address().port}/ws`;
+    const send = (ws, msg) => ws.send(JSON.stringify(msg));
+    async function login(name) {
+      const ws = await connectWS(url);
+      clients.push(ws);
+      send(ws, { type: 'join', login: { name, code } });
+      return [ws, await ws.nextMsg(m => m.type === 'welcome')];
+    }
+
+    const [alice, aliceWelcome] = await login('alice');
+    const [bobby, bobbyWelcome] = await login('bobby');
+    const [visitor] = await login('visitor');
+    const chat = ws => ws.nextMsg(m => m.type === 'chat_message');
+    send(alice, { type: 'chat_send', text: '  大厅测试  ', request: 1, from: { name: 'bobby' } });
+    const publicMessages = await Promise.all([alice, bobby, visitor].map(chat));
+    assert.ok(publicMessages.every(m => m.text === '大厅测试' && m.from.name === 'alice' && m.to === null));
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_sent')).request, 1);
+
+    send(alice, { type: 'chat_send', text: '发送太快', request: 2 });
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_error')).request, 2);
+
+    const aliceGuest = app.arcade.guests.get(aliceWelcome.token);
+    aliceGuest.lastChat = 0;
+    const seenByVisitor = [];
+    visitor.addEventListener('message', event => {
+      if (typeof event.data === 'string') seenByVisitor.push(JSON.parse(event.data));
+    });
+    send(alice, { type: 'chat_send', text: '<img src=x> 私聊', to: bobbyWelcome.self.id, request: 3 });
+    const direct = await Promise.all([alice, bobby].map(chat));
+    assert.ok(direct.every(m => m.text === '<img src=x> 私聊' && m.from.name === 'alice' && m.to.name === 'bobby'));
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_sent')).request, 3);
+    send(visitor, { type: 'ping', seq: 8 });
+    await visitor.nextMsg(m => m.type === 'pong' && m.seq === 8);
+    assert.ok(seenByVisitor.every(m => m.type !== 'chat_message'));
+
+    const [, welcome] = await login('later');
+    assert.deepEqual(welcome.chat.map(m => m.text), ['大厅测试']);
+
+    aliceGuest.lastChat = 0;
+    send(alice, { type: 'chat_send', text: '对方不存在', to: 5000, request: 4 });
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_error')).text, '对方已离线');
+    send(alice, { type: 'chat_send', text: 'x'.repeat(241), request: 5 });
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_error')).request, 5);
+  } finally {
+    for (const ws of clients) ws.close();
     await app.close();
   }
 });

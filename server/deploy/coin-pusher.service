@@ -5,6 +5,8 @@ After=network.target
 [Service]
 Type=simple
 DynamicUser=yes
+StateDirectory=coin-pusher
+StateDirectoryMode=0700
 WorkingDirectory=/opt/coin-pusher/current
 ExecStart=/usr/bin/node server/cloud-arcade.mjs --host 127.0.0.1 --port 8766
 Restart=on-failure
