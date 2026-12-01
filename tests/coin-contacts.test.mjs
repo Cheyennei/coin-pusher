@@ -47,6 +47,44 @@ test('mixed bursts drain without passing through neighbouring coins or the movin
   }
 });
 
+test('fast rewards clear real pins at seated and background update rates', t => {
+  let seed = 42;
+  t.mock.method(Math, 'random', () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  });
+  for (const [angle, hz] of [[null, 60], [0, 30], [-.905, 60], [.905, 30]]) {
+    const landed = new Set();
+    const board = new BoardPhysics(new EffectsLayer(), {
+      onEnterHole: (hole, lit, coin) => {
+        assert.ok(coin.isRewardCoin && !coin.hitSpin);
+        assert.ok(!landed.has(coin.id));
+        landed.add(coin.id);
+      },
+    });
+    if (angle !== null) {
+      board.wiperAngle = angle;
+      board.toggleWiperLock();
+      for (const arm of board.arms) arm.setTransform(arm.getPosition(), -angle);
+    }
+    const award = 160;
+    board.queuePayout(award);
+    let issueTime = 0;
+    for (let frame = 1; frame <= 30 * hz && landed.size < award; frame++) {
+      board.update(1 / hz, true);
+      if (!board.payoutQueue && !issueTime) issueTime = frame / hz;
+      for (const c of board.coins) {
+        for (const peg of board.pegs) {
+          assert.ok(Math.hypot(c.x - peg.x, c.y - peg.y) >= c.r + peg.r - 1.2);
+        }
+      }
+    }
+    assert.equal(landed.size, award);
+    assert.ok(issueTime > 0 && issueTime <= award / 10, 'sustain the fast payout');
+    assert.equal(board.remainingRewardCoins(), 0);
+  }
+});
+
 test('fast side impact cannot cross a locked wiper within one frame', () => {
   const b = new BoardPhysics(new EffectsLayer(), {});
   b.toggleWiperLock();

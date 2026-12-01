@@ -10,8 +10,8 @@ import {
   STACKER_MULTIPLIERS,
   drawSymbolIcon,
   drawNotchedTicketPlaque,
-} from './config.js?v=3d18';
-import { audio } from './audio.js?v=3d18';
+} from './config.js?v=3d34';
+import { audio } from './audio.js?v=3d34';
 
 /**
  * 中央液晶大屏渲染与状态控制（高还原参考图一主界面 & 参考图二叠叠乐界面 & 小玛丽界面）

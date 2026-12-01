@@ -1,0 +1,115 @@
+# AGENTS.md — 多 AI 协作上下文与项目总览
+
+> 本文件供所有协作开发本项目的 AI（Antigravity、Claude Code、Codex、Cursor 等）共享阅读。
+> 修改代码后请同步更新本文件中的「近期改动」与「部署/配置」章节，避免不同 AI 之间信息脱节或误回退已有成果。
+
+---
+
+## 1. 项目概况与仓库
+
+- **项目名称**：《大魔术师 / Magic Circus》3D 街机推币机 + 多人 3D 星光游戏厅
+- **本地路径**：`h:\Code\coin-pusher`
+- **GitHub 公开仓库**：`https://github.com/Cheyennei/coin-pusher`（默认分支 `main`）
+- **技术栈**：纯原生 ES Modules（零构建）+ `Three.js 0.180.0`（`vendor/three-0.180.0/`）+ `Planck.js 1.4.2`（`vendor/planck-1.4.2/`）+ Python `aiohttp` WebSocket 联机大厅服务（`server/hall.py`）
+
+---
+
+## 2. 阿里云服务器部署与访问地址
+
+| 项目 | 地址 / 配置 | 说明 |
+| --- | --- | --- |
+| **阿里云公网地址** | `http://121.41.208.184/`（WS：`ws://121.41.208.184/ws`） | Ubuntu + Nginx 监听 `80` 端口对外提供页面、资源与 `/ws` |
+| **阿里云私网（内网）地址** | `（待补充：当前仓库未记录 ECS VPC 私网 IP，如 172.x.x.x / 10.x.x.x，请填入此处）` | 阿里云同 VPC 内网通信/SSH 跳板用 |
+| **服务器本机后端监听** | `http://127.0.0.1:8766` | `server/hall.py` 仅监听本机回环，由 Nginx 反代 |
+| **服务器部署目录** | `/opt/coin-pusher/current` | Python 虚拟环境位于 `/opt/coin-pusher/venv` |
+| **systemd 服务配置** | `server/deploy/coin-pusher.service` | 安装至 `/etc/systemd/system/`，`systemctl enable --now coin-pusher` |
+| **Nginx 反代配置** | `server/deploy/nginx.conf` | 将 `/` 与 `/ws`（含 WebSocket Upgrade）反代至 `127.0.0.1:8766` |
+| **GitHub Pages 默认联机** | `wss://121.41.208.184/ws`（可在 `index.html` 的 `<meta name="hall-server">` 配置域名） | 后端默认允许 `https://cheyennei.github.io`，其他来源通过环境变量 `HALL_ORIGINS` 添加 |
+| **本机单人开发预览** | `python -m http.server 8765` → `http://localhost:8765/?solo` | 仅静态文件，直接进入单人模式 |
+| **本机多人联机调试** | `python server/hall.py` → `http://127.0.0.1:8766/` | 多标签页可模拟多游客同步移动与抢座 |
+
+---
+
+## 3. 核心模块结构
+
+- `index.html` / `style.css`：页面骨架、顶栏 HUD、右侧后台运营统计与调试面板、存币机/规则牌/玩法弹窗。
+- `js/config.js`：机柜尺寸（`CABINET`）、钉板布局（`LAYOUT`）、8 图案配置（`SYMBOLS`）、5 条连线（`PAYLINES`）、小玛丽 7×5 外圈 20 格（`MARY_RING`）、三连机间距（`MACHINE_COUNT = 3`）。
+- `js/physics.js`：
+  - `BoardPhysics`：Planck.js 竖直钉板刚体物理、右上导轨连续吐币、双摆臂雨刷（支持锁定/摇摆）、`BONUS SPIN` 过洞判定、底部双亮灯与 30 次 `OUT` 预警计数。
+  - `PusherPhysics`：双层 3D 推盘 PBD 叠币物理、外扩隐藏侧挡片、**2D 空间哈希网格（`trayGrid`）实体币槽**、出币口物理堵口检测与收币筐转移。
+- `js/screen.js`：中央液晶大屏 Canvas 渲染、九宫格平衡抽奖概率模型（`rollBalancedGrid`）、小玛丽跑灯、叠叠乐小游戏、右侧 `OUT` 百叶窗预警框。
+- `js/cabinet.js` / `js/cabinet-art.js` / `js/cabinet-textures.js` / `js/rule-plates.js`：3D 立式《大魔术师》机柜建模、动态亮灯/盾牌贴图、可点击放大的左右规则牌。
+- `js/scene.js`：`MachineView` + `UnitView`（三连机独立 3D 视图）、实例化硬币渲染、上下拖移视野与无遮挡缩放相机控制。
+- `js/hall.js` / `js/hall-world.js` / `js/hall-network.js`：3D 星光游戏厅漫游、靠近座位按 `E` 直接入座、存币机交互、WebSocket 多人位置与座位同步。
+- `js/main.js`：`MachineUnit`（三台机各自独立状态）与 `CoinPusherGame` 主循环、HUD/调试面板绑定、JP 累计、收币进筐计时器。
+- `js/audio.js`：Web Audio API 清脆金属硬币碰撞声与街机音效合成（支持后台机台 `audio.quiet` 静音）。
+- `server/hall.py`：多人大厅 HTTP + WebSocket 服务端（座位互斥、断线 15 秒保座）。
+
+---
+
+## 4. 近期已完成的关键功能与数值定型（请勿回退）
+
+1. **3D 机柜外观与视野**
+   - 严格 1:1 还原真机上下黄金比例（`pedestalBottom = -846`）、顶冠波浪灯箱+人物立牌、亚光银灰铝合金立柱、加长 15% 的纯银双雨刷与钉板。
+   - **能动推盘厚度 = 硬币直径 × 90%**（`BOARD_COIN_RADIUS = 21.24`，直径 `42.48`，`PUSHER_THICKNESS = 38.23`），带铆钉与防卡币梳齿前立面，侧护翼与 `HAPPINESS & FUNNY` 铭牌同步抬升对齐。
+   - **硬币槽尺寸**：左右长度 `504`（+50%）、前后宽度 `215`（+150%）、垂直净深 `120`（`trayFloor = -176`）。
+   - **视野控制**：前玻璃底沿降至 `sillY = 4` 零遮挡；单指/鼠标纵向拖动直接上下平移 `target.y`（与 `baseTarget` 解耦，缩放恒定不跳变）。
+
+2. **钉板物理与连续吐奖**
+   - 竖直钉板重力 `2150`、镀铬钉摩擦 `0.04`，下落干脆利落；3D 落币与落槽重力 `2350~2650`。
+   - 移除原入口满 5 枚停顿限制，增加右上斜轨单列推进与漏斗防架拱导流，实测 120 枚连续发奖间隔稳定 `0.133~0.150s`。
+   - 固定雨刷单投时引入通道横向游隙（`guideOffset`）、出射微偏角（`angleJitter`）与碰钉横向散射，既有方向倾向又自然覆盖 6~8 个图案洞。
+
+3. **玩法规则与经济模型**
+   - **双亮灯 + 0.2s 延迟 + 奖励不加分**：每次随机亮 2 个灯（可相同），正常命中 `+1` 后熄灭 `0.2s` 再亮下一组；**奖励流程及奖励币期间图案绝不 `+1`**，且 `BONUS SPIN` 自动停靠最右边。
+   - **右侧 OUT 机制**：单个图案每亮满 30 次后，第 31 次亮起时显示在大屏右侧 `OUT` 框，若硬币通过该亮灯图案则分数池清零。
+   - **JP 累计**：每投 1 币随机给 `JP1 / JP2 / JP3 / ALL` 之一内部累计 `0.5 ± 0.2`，外部仅按 `Math.floor` 满 1 显示且只派发整数奖。
+   - **综合出奖率 & 总回报率**：`rollBalancedGrid()` 将综合出奖率（`奖励数 ÷ 投币数`）控制在 **`~300%`**；推盘侧挡片 `SIDE_BAFFLE_END_Y = deckFront - 235` 将前出币占比控制在 **`~22.5%`**，玩家长期总回报率（`出币数 ÷ 投币数`）约为 **`90%`**。
+
+4. **三连机、实体币槽堵口、收币筐与存币机**
+   - 游戏厅三台《大魔术师》并排独立运行，每台正前方 1 个座位，靠近按 `E` 直接坐下（无确认弹窗）。
+   - 币槽内每枚均为实体币，堆高超过出币口下沿即物理堵口，后续返币在「机内待出」排队；可收币进筐并在大厅存币机数币存卡。
+   - **关键卡死修复（`bd37fd7`）**：
+     - 币槽改用 **2D 空间哈希网格 `trayGrid`**，`1400 → 1500` 满槽补 100 币耗时从数秒降至 `0.2ms`。
+     - 修复 `MachineUnit` 中 `onOutletJam` 误调 `this.syncJamPanel()` 导致主循环崩溃卡死的 bug（改为 `if (this.isActive) game.syncJamPanel()`），并将 `requestAnimationFrame` 提前至 `loop()` 开头注册。
+     - 统一抽取 `_removeTrayCoinAt()`，确保投币与收币进筐（`collectTrayToBasket`）均同步清理 `trayGrid`。
+
+5. **多人联机大厅（最新工作区改动，待统一提交）**
+   - 新增 `server/hall.py`、`js/hall-network.js`、`server/deploy/*`、`tests/test_hall.py`、`tests/outlet.test.mjs`，支持公网多游客同厅漫游与座位互斥占用。
+
+6. **手机端性能与首屏网络专项优化（`v=mobile2`）**
+   - **网络与资源压缩**：
+     - `assets/cabinet-sides.png`（`504 KB`）转为 `assets/cabinet-sides.webp`（`62.5 KB`，-87.6%）；`assets/marquee-stage.webp` 压缩至 `92.5 KB`（-81.7%），首屏图片共省 `~854 KB`。
+     - `server/deploy/nginx.conf` 开启 `gzip`（JS/CSS 从 `~1.3 MB` 压至 `~320 KB`）并由 Nginx 直接返回 `/assets/`、`/vendor/`、`/js/` 静态文件配 7 天 `Cache-Control`；`server/hall.py` 同步添加缓存头中间件（上线阿里云时需重载 Nginx 配置：`nginx -t && systemctl reload nginx`）。
+   - **WebGL 渲染减负**：
+     - `js/cabinet.js` 引入模块级共享纹理/材质单例 `getSharedAssets(compact)`（三连机不再重复生成 3 套贴图）与按材质合并静态网格 `mergeStaticCabinetMeshes()`，单台 Draw Call 由 `~115` 降至 `~24`（三连机减少约 5 倍）；移动端替换 `MeshPhysicalMaterial(clearcoat)` 为轻量透明材质。
+     - `js/scene.js` 增强移动端检测、移动端跳过 PMREM 环境贴图采样、硬币实例化拆分为 `coins`（动态币）与 `staticCoins`（静止币槽/筐币，仅脏时重建上传）、底部亮灯与蓝盾闪烁增加脏检查避免无效 `texImage2D` 上传。
+   - **移动端物理降负**：
+     - `BoardPhysics.update()` 在钉板无币且无待发币时跳过 Planck 刚体求解（空闲 CPU 降为 0）；移动端发奖子步与求解迭代按 `compact` 降档；`PusherPhysics.update()` 移动端采用 `sub=2, iters=4`。
+
+7. **画质平衡回调、奖励速率 0.9× 与真实硬币摩擦（`v=mobile3`）**
+   - **手机端高清回调**：在保留纹理单例、网格合并、动静硬币分离与空闲跳过物理等核心优化的基础上，将手机端渲染像素比上调至最高 `1.65×`（`Math.sqrt(1500000 / (w * h))`），动态屏 `lcd / lanes / shield` 恢复 `2×` 分辨率，共享材质与代币贴图各向异性过滤 `anisotropy` 统一恢复为 `4`，消除放大模糊。
+   - **奖励下放速度 × 0.9**：`PAYOUT_INTERVAL = 0.07 / 0.9`（约 `77.8ms`），奖励币入轨初速 `560 → 504`，导流速度 `960 → 864`。
+   - **硬币真实摩擦与落盘停留**：
+     - `releaseLandings()` 降低新落币水平初速（`vy: 140 → 52`，`vx` 收敛至 `×0.38, ±44`）并加入落盘触底瞬间非弹性碰撞吸能（`vx/vy × 0.32`），实测新落硬币 100% 稳稳停留在上层推盘随推盘推进，不再直接滑落到底盘；
+     - `stepPhysics()` 采用真实材质分区摩擦：币叠币齿边咬合 `carrier = 0.42`（原 `0.17` 提升 2.5×）、上层推盘防滑顶面 `pusher = 0.45`、下层光滑不锈钢底盘 `deck = 0.34`，既稳重咬合又推力流畅不叠死山；
+     - 同步微调隐藏侧挡片 `SIDE_BAFFLE_END_Y = CABINET.deckFront - 235`，保持前出币占比约 `22.5%`、玩家长期总回报率约 `90%`。
+
+---
+
+## 5. 多 AI 协作约定与避坑指南
+
+1. **ES Module 版本查询串必须全局一致**：本项目无打包器，靠 `?v=xxx` 刷新浏览器缓存。修改模块后，**必须确保所有文件对同一模块（尤其是单例 `audio.js`、`config.js`、`hall-world.js`）使用相同的 `?v=`**，否则会产生双份状态/静音失效。
+2. **禁止直接 `trayCoins.splice()`**：任何增删币槽实体币的逻辑必须走 `addTrayCoin()` / `_removeTrayCoinAt()`，保证 `trayGrid` 空间网格不残留幽灵币。
+3. **`MachineUnit` 与 `CoinPusherGame` 作用域边界**：在 `MachineUnit` 回调中访问全局 UI/DOM 方法时，一律通过 `this.game.xxx()` 且先判断 `this.isActive`。
+4. **切勿随意破坏已校准数值**：不要无故改动 `PUSHER_THICKNESS`、`SIDE_BAFFLE_END_Y`、`rollBalancedGrid()` 概率表，或在 `feedCoin()` 中加回会导致吐币断流的回压门限。
+5. **改动后必跑校验命令**：
+   ```bash
+   # JS 语法检查
+   for f in js/*.js; do node --check "$f"; done
+   # 物理与出币口测试
+   node tests/coin-contacts.test.mjs
+   node tests/outlet.test.mjs
+   # 多人大厅后端回归测试
+   python -m unittest discover -s tests -p test_hall.py
+   ```

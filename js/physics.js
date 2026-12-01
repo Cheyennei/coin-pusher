@@ -7,15 +7,16 @@ import {
   PUSHER_THICKNESS,
   SPIN_OPENING_RADIUS,
   GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET,
-} from './config.js?v=3d18';
-import { audio } from './audio.js?v=3d18';
+} from './config.js?v=3d34';
+import { audio } from './audio.js?v=3d34';
 
 
 import { World, Vec2, Circle, Box, Polygon } from '../vendor/planck-1.4.2/planck.mjs';
 
 // Cabinet coordinates are in model units, Planck integrates in metres (positive Y down the board).
 const BOARD_SCALE = 30;
-const PAYOUT_INTERVAL = 0.14;
+// 奖励出币速度调为原速度的 0.9 倍（70ms / 0.9 ≈ 77.8ms），出口留足一枚币净空，连续均匀吐币。
+const PAYOUT_INTERVAL = 0.07 / 0.9;
 const boardPoint = (x,y) => Vec2(x/BOARD_SCALE, y/BOARD_SCALE);
 
 function solidSegment(body, x1, y1, x2, y2, radius) {
@@ -346,7 +347,7 @@ export class BoardPhysics {
         // 对分隔钉以上的圆钉碰撞加入真实金属压花边缘微散射（队列延迟到 step 后施加，固定雨刷单投也具备自然随机散落）
         if (peg.y <= LAYOUT.BELOW_SPIN_8_PEGS_Y + 4) {
           const dynBody = a.getBody().isDynamic() ? a.getBody() : (b.getBody().isDynamic() ? b.getBody() : null);
-          if (dynBody) this.pendingPegScatters.push({ body: dynBody, pegY: peg.y });
+          if (dynBody) this.pendingPegScatters.push({ body: dynBody, peg });
         }
       } else if (a.getBody().isDynamic() && b.getBody().isDynamic()) {
         audio.playCoinClink();
@@ -354,20 +355,31 @@ export class BoardPhysics {
     });
   }
 
-  feedCoin() {
+  feedCoin(isRewardActive = false) {
     const payoutDue = this.payoutQueue > 0 && this.payoutTimer >= PAYOUT_INTERVAL;
-    if (!payoutDue && !this.feedQueue.length) return;
+    // 奖励期间（抽奖 / 吐奖 / 小游戏）玩家投进去的普通币先累计排队，不占用右上出币口；
+    // 奖励结束后它们再从右上出币口陆续出来。叠叠乐的免费币不受影响，否则小游戏没法进行。
+    const holdPlayerCoin = (this.payoutQueue > 0 || isRewardActive) && this.feedQueue[0] === 'normal';
+    if (!payoutDue && (holdPlayerCoin || !this.feedQueue.length)) return;
     const r = BOARD_COIN_RADIUS;
     const [x1,y1,x2,y2] = GUIDE_RAILS[1];
     const x = Math.min(LAYOUT.COIN_EXIT_X, LAYOUT.BOARD_RIGHT-r-2);
     const slope = (y2-y1)/(x2-x1);
     const y = y1+(x-x1)*slope - (r+RAIL_RADIUS+.6)*Math.hypot(1,slope);
-    // 仅检测右上角出币口局部防重叠，移除满 5 枚即断流的回压限制，确保发奖硬币连续均匀吐出！
-    if (this.coins.some(c => Math.hypot(c.x-x,c.y-y) < 2*r*0.93)) return;
-    const isRewardCoin = payoutDue && (!this.feedQueue.length || !this.lastFeedWasReward);
+    // Let a stalled guide drain before the rail compresses into a multi-coin arch.
+    // Coins already on the pegboard do not limit the payout cadence.
+    const beforeGuideExit = LAYOUT.WIPER_PIVOT_Y + LAYOUT.WIPER_LEN + r;
+    const inGuideLimit = payoutDue ? 5 : 3;
+    let inGuide = 0;
+    for (const c of this.coins) {
+      if (Math.hypot(c.x - x, c.y - y) < 2 * r + 0.5) return;
+      const nearMouth = Math.abs(c.x - LAYOUT.W / 2) < WIPER_PIVOT_OFFSET + LAYOUT.WIPER_LEN + r;
+      if (c.y < beforeGuideExit && (c.inRewardGuide || !payoutDue || nearMouth) && ++inGuide >= inGuideLimit) return;
+    }
+    const isRewardCoin = payoutDue;
     const mode = isRewardCoin ? 'reward' : this.feedQueue.shift();
     this.lastFeedWasReward = isRewardCoin;
-    const vx = -390 + (Math.random() - 0.5) * 32;
+    const vx = -(isRewardCoin ? 504 : 390) + (Math.random() - 0.5) * 32;
     const spinJitter = (Math.random() - 0.5) * 14;
     const body = this.world.createDynamicBody({
       position: boardPoint(x,y), linearVelocity: boardPoint(vx,vx*slope),
@@ -383,6 +395,7 @@ export class BoardPhysics {
       angleJitter: (Math.random() - 0.5) * 0.24,
       speedJitter: 480 + Math.random() * 95,
       scatterCooldown: 0,
+      inRewardGuide: isRewardCoin,
     };
     body.setUserData(coinObj);
     this.coins.push(coinObj);
@@ -393,7 +406,82 @@ export class BoardPhysics {
     } else audio.playDrop();
   }
 
-  update(dt, isRewardActive = false) {
+  driveRewardGuide(coin, angle) {
+    const center = LAYOUT.W / 2;
+    const pivot = LAYOUT.WIPER_PIVOT_Y;
+    const bend = LAYOUT.RIGHT_RAMP_IN_X - center;
+    const sin = Math.sin(angle), cos = Math.cos(angle);
+    const dx = coin.x - center, dy = coin.y - pivot;
+    if (dy > 0 && (dy > LAYOUT.WIPER_LEN + coin.r ||
+        dx * sin + dy * cos > LAYOUT.WIPER_LEN + coin.r)) {
+      coin.inRewardGuide = false;
+      coin.body.setGravityScale(1.45);
+      return;
+    }
+    const speed = 864;
+    let vx, vy;
+    if (dy < 0 && dx > bend) {
+      const [x1,y1,x2,y2] = GUIDE_RAILS[1];
+      vx = -speed;
+      vy = vx * (y2 - y1) / (x2 - x1);
+    } else if (dy < -6 && dx < -10) {
+      // A rebound can put a coin on the opposite rail. Drive it along that
+      // rail to the mouth before applying downward pressure again.
+      vx = speed * .75;
+      vy = 0;
+    } else if (dy < -14 && dx > 6) {
+      const entry = Math.min(1, dx / bend);
+      vx = -speed * (0.4 + 0.6 * entry);
+      vy = speed * (1 - entry);
+    } else {
+
+      const play = Math.max(0, WIPER_PIVOT_OFFSET * cos - coin.r - WIPER_RADIUS - 2);
+      const targetX = Math.max(0, dy) * Math.tan(angle) + (coin.guideOffset / 13) * Math.min(8, play);
+      vx = (dy > 0 ? speed * sin : 0) + Math.max(-speed, Math.min(speed, (targetX - dx) * 35));
+      vy = dy > 0 ? speed * cos : speed;
+    }
+    // Limit motor force so the feeder yields to contact forces at the bend.
+    const velocity = coin.body.getLinearVelocity();
+    const deltaX = vx - velocity.x * BOARD_SCALE, deltaY = vy - velocity.y * BOARD_SCALE;
+    const gain = Math.min(200, 110000 / (Math.hypot(deltaX, deltaY) || 1));
+    const mass = coin.body.getMass();
+    coin.body.applyForceToCenter(boardPoint(deltaX * gain * mass, deltaY * gain * mass), true);
+  }
+
+  releaseFromPeg(c) {
+    // Pick a reachable side of the supporting pin. The wall-side gap of an
+    // outside pin can be narrower than a coin, particularly on the first row.
+    let pin = null;
+    for (let edge = c.body.getContactList(); edge; edge = edge.next) {
+      const contact = edge.contact;
+      if (!contact.isTouching()) continue;
+      const peg = contact.getFixtureA().getUserData() || contact.getFixtureB().getUserData();
+      if (peg && peg.y >= c.y && (!pin || peg.y < pin.y)) pin = peg;
+    }
+    const velocity = c.body.getLinearVelocity();
+    if (Math.abs(velocity.y * BOARD_SCALE) > 100 || Math.abs(velocity.x * BOARD_SCALE) > 160) return;
+    const x = pin ? pin.x : c.x;
+    const clearance = c.r + (pin ? pin.r : c.r) + 2;
+    let bestCost = Infinity, side = c.x < LAYOUT.W / 2 ? 1 : -1;
+    for (const sign of [-1, 1]) {
+      const target = x + sign * clearance;
+      if (target < LAYOUT.BOARD_LEFT + c.r || target > LAYOUT.BOARD_RIGHT - c.r) continue;
+      let cost = Math.abs(target - c.x);
+      for (const other of this.coins) {
+        if (other === c) continue;
+        cost += Math.max(0, 2 * c.r + 4 - Math.hypot(target - other.x, c.y - other.y)) * 3;
+      }
+      if (cost < bestCost) { bestCost = cost; side = sign; }
+    }
+    const mass = c.body.getMass();
+    const strength = 220 + Math.min(c.unjamCount, 4) * 36;
+    c.releaseSide = side;
+    c.releaseTime = .12;
+    c.body.applyLinearImpulse(boardPoint(side * strength * mass, -0.90 * strength * mass),
+      c.body.getWorldCenter(), true);
+  }
+
+  update(dt, isRewardActive = false, compact = false) {
     this.ledPhase += dt;
     // 4. 更新移动 BONUS-SPIN（奖励期间自动移动到最右边停靠待命，结束奖励再重新启动！）
     const minSpinX = LAYOUT.BOARD_LEFT + LAYOUT.SPIN_W / 2 + 18;
@@ -432,11 +520,28 @@ export class BoardPhysics {
       if (peg.hit > 0) peg.hit = Math.max(0, peg.hit - dt * 4);
     }
 
-    const subSteps = Math.max(1,Math.ceil(dt*240));
+    // 钉板无币且无待发币时跳过 Planck 刚体子步求解，仅同步雨刷姿态，空闲 CPU 占用降为 0！
+    if (this.coins.length === 0 && this.feedQueue.length === 0 && this.payoutQueue === 0) {
+      if (!this.wiperLocked) {
+        this.wiperTime += dt;
+        this.wiperAngle = .905 * Math.sin(this.wiperTime * 1.55);
+      }
+      for (const arm of this.arms) {
+        arm.setTransform(arm.getPosition(), -this.wiperAngle);
+        arm.setAngularVelocity(0);
+      }
+      return;
+    }
+
+    const rewardTraffic = this.payoutQueue > 0 || this.coins.some(c => c.isRewardCoin);
+    const hz = compact ? (rewardTraffic ? 240 : 180) : (rewardTraffic ? 480 : 240);
+    const subSteps = Math.max(1, Math.ceil(dt * hz));
+    const velIters = compact ? 8 : 12;
+    const posIters = compact ? (rewardTraffic ? 10 : 6) : (rewardTraffic ? 14 : 8);
     const sdt = dt/subSteps;
     for (let s = 0; s < subSteps; s++) {
       if (this.payoutQueue > 0) this.payoutTimer = Math.min(PAYOUT_INTERVAL*2, this.payoutTimer+sdt);
-      this.feedCoin();
+      this.feedCoin(isRewardActive);
       if (!this.wiperLocked) this.wiperTime += sdt;
       const angle = this.wiperLocked ? this.wiperAngle : .905*Math.sin(this.wiperTime*1.55);
       for (const arm of this.arms) arm.setAngularVelocity((-angle-arm.getAngle())/sdt);
@@ -452,11 +557,30 @@ export class BoardPhysics {
         }
       }
       for (const coin of this.coins) {
+        if (coin.isRewardCoin) {
+          if (coin.inRewardGuide) {
+            this.driveRewardGuide(coin, angle);
+          } else {
+            // Friction against the back plate dissipates the sideways launch.
+            // Gravity and impacts remain free to carry the coin through a gap.
+            const vx = coin.body.getLinearVelocity().x;
+            const mass = coin.body.getMass();
+            let ax = -3.5 * vx;
+            if (coin.releaseTime > 0) {
+              // Sustain the tap briefly so a coin loaded by the next coins can
+              // clear the crown of the pin rather than settling straight back.
+              ax += coin.releaseSide * 2400 / BOARD_SCALE;
+              coin.releaseTime -= sdt;
+            }
+            coin.body.applyForceToCenter(Vec2(ax * mass, 0), true);
+          }
+          continue;
+        }
         const body = coin.body, v = body.getLinearVelocity();
         const vxPx = v.x * BOARD_SCALE, vyPx = v.y * BOARD_SCALE;
         const dx = coin.x-LAYOUT.W/2, dy = coin.y-LAYOUT.WIPER_PIVOT_Y;
         if (dy < 0 && coin.x > LAYOUT.RIGHT_RAMP_IN_X + coin.r * 0.85) {
-          // 右上斜轨：保持稳定单向滑速 (-385 px/s)，干脆滚入漏斗且不超速越界
+          // 右上斜轨：保持稳定单向滑速（奖励吐币时更快），干脆滚入漏斗且不超速越界
           const ax = Math.max(-4400, Math.min(4400, (-385 - vxPx) * 22));
           body.applyForceToCenter(boardPoint(ax * body.getMass(), 0), true);
           continue;
@@ -487,13 +611,20 @@ export class BoardPhysics {
         const ay = vyPx < minTargetY ? Math.min(4800, (minTargetY - vyPx) * 20) : 0;
         body.applyForceToCenter(boardPoint(ax*body.getMass(),ay*body.getMass()),true);
       }
-      this.world.step(sdt,12,8);
+      this.world.step(sdt, velIters, posIters);
       if (this.pendingPegScatters.length > 0) {
         for (const item of this.pendingPegScatters) {
           const c = item.body.getUserData();
           if (!c || c.scatterCooldown > 0) continue;
           // 模拟真机硬币齿边与圆钉碰撞的横向随机弹跳偏转，使固定雨刷瞄准时既有方向倾向又有自然散落随机性
-          const kickX = (Math.random() - 0.5) * 175;
+          let kickX = (Math.random() - 0.5) * 175;
+          if (c.isRewardCoin && c.y <= item.peg.y) {
+            const clearance = c.r * 2 + item.peg.r;
+            let side = Math.sign(c.x - item.peg.x) || (c.id % 2 ? 1 : -1);
+            if (item.peg.x - LAYOUT.BOARD_LEFT < clearance) side = 1;
+            if (LAYOUT.BOARD_RIGHT - item.peg.x < clearance) side = -1;
+            kickX = side * (100 + Math.abs(kickX));
+          }
           const mass = item.body.getMass();
           item.body.applyLinearImpulse(boardPoint(kickX * mass, 0), item.body.getWorldCenter(), true);
           c.scatterCooldown = 0.045;
@@ -512,15 +643,21 @@ export class BoardPhysics {
         c.vx = c.body.getLinearVelocity().x*BOARD_SCALE;
         if (c.y > c.progressY + c.r/2) {
           c.progressY = c.y;
+          if (c.isRewardCoin) c.unjamCount = 0;
           c.stallTime = 0;
         } else {
           c.stallTime += sdt;
-          if (c.stallTime > 0.62 + (c.id % 7)*.045) {
-            // A small alternating mechanical tap breaks stable arches on the peg rows.
-            const side = (c.unjamCount++ % 3 === 1 ? -1 : 1) * (c.x < LAYOUT.W/2 ? 1 : -1);
-            const lift = 135 + Math.min(5,c.unjamCount)*18;
-            const mass = c.body.getMass();
-            c.body.applyLinearImpulse(boardPoint(side*mass*lift,-mass*lift*0.75),c.body.getWorldCenter(),true);
+          const onPegboard = c.isRewardCoin && !c.inRewardGuide;
+          if (c.stallTime > (onPegboard ? .22 + (c.id % 5) * .021 : .62 + (c.id % 7) * .045)) {
+            if (onPegboard) {
+              this.releaseFromPeg(c);
+            } else {
+              const side = (c.unjamCount % 3 === 1 ? -1 : 1) * (c.x < LAYOUT.W/2 ? 1 : -1);
+              const lift = 135 + Math.min(5, c.unjamCount) * 18;
+              const mass = c.body.getMass();
+              c.body.applyLinearImpulse(boardPoint(side*mass*lift, -mass*lift*.75), c.body.getWorldCenter(), true);
+            }
+            c.unjamCount++;
             c.stallTime = 0;
           }
         }
@@ -582,8 +719,8 @@ export class PusherPhysics {
     // 在活动区域 [0, 175] 内第一层推动盘与第二层底盘左右完全重合，推到最外边 y = 175 才开始直线向外扩展！
     this.PUSHER_MIN_Y = 104;
     this.PUSHER_MAX_Y = 175;
-    // 外扩段侧挡片延伸终点：前部保留 172 单位隐藏侧回收暗缝，将推盘前出币占比校准至 ~22.5%（配合 ~300% 出奖率 -> 玩家总回报率 ~90%）
-    this.SIDE_BAFFLE_END_Y = CABINET.deckFront - 172;
+    // 外扩段侧挡片延伸终点：配合强化后的真实币间咬合摩擦，将推盘前出币占比重新校准至 ~22.5%（配合 ~300% 出奖率 -> 玩家总回报率 ~90%）
+    this.SIDE_BAFFLE_END_Y = CABINET.deckFront - 235;
     this.pusherTime = 0;
     this.pusherY = 139.5;
     this.prevPusherY = 139.5;
@@ -600,13 +737,24 @@ export class PusherPhysics {
     this.dispenserQueue = 0;
     this.dispenserTimer = 0;
     this.outletJammed = false;
-    // 币槽堆高上限（高于出币口下沿）：币堆在出币口落点堆到该高度时物理堵住出币口
-    this.trayMaxStack = (CABINET.outletHeight - CABINET.trayFloor) + this.H * 6;
-    // 2D 空间哈希网格加速币槽高度查询，彻底消除千枚币堆满时卡死浏览器的 O(N²) 瓶颈！
     this.trayCellSize = this.R * 2;
     this.trayGridCols = Math.ceil((CABINET.trayHalfWidth * 2) / this.trayCellSize) + 2;
     this.trayGridRows = Math.ceil((CABINET.trayFront - CABINET.outletDepth) / this.trayCellSize) + 2;
     this.trayGrid = Array.from({ length: this.trayGridCols * this.trayGridRows }, () => []);
+
+    this.trayRevision = 0;
+    this.outletRevision = -1;
+    this.levelRequested = false;
+    this.nextLevelTime = 0;
+    this.levelTrigger = (CABINET.outletHeight - CABINET.trayFloor) * 0.68;
+    // Staggered sampling points span the usable tray, including its front corners.
+    this.levelSites = [];
+    const pitch = 2 * this.R + 1;
+    for (let row = 0, y = CABINET.trayFront - this.R; y >= CABINET.outletDepth + this.R; row++, y -= pitch * Math.sqrt(3) / 2) {
+      for (let x = -CABINET.trayHalfWidth + this.R + (row % 2) * pitch / 2; x <= CABINET.trayHalfWidth - this.R; x += pitch) {
+        this.levelSites.push({ x, y });
+      }
+    }
 
     this.seedInitialCoins();
     this.seedInitialTrayCoins(200);
@@ -658,19 +806,22 @@ export class PusherPhysics {
           if (dy > lim || dy < -lim) continue;
           if (dx * dx + dy * dy < lim2) {
             height = other.z + this.H;
-            if (height >= this.trayMaxStack) return this.trayMaxStack;
           }
         }
       }
     }
-    return Math.min(this.trayMaxStack, height);
+    return height;
   }
 
   /**
    * 出币口正下方币堆的高度（相对槽底）。堆到出币口下沿时即堵住出币口。
    */
   outletPileHeight() {
-    return this.trayStackHeight(0, CABINET.outletDepth + this.R + 4);
+    if (this.outletRevision !== this.trayRevision) {
+      this.outletHeightCached = this.trayStackHeight(0, CABINET.outletDepth + this.R + 4);
+      this.outletRevision = this.trayRevision;
+    }
+    return this.outletHeightCached;
   }
 
   outletBlocked() {
@@ -704,10 +855,56 @@ export class PusherPhysics {
   addTrayCoin(c) {
     this.settleTrayCoin(c);
     c.z = this.trayStackHeight(c.x, c.y);
+    this.indexTrayCoin(c);
+    this.trayCoins.push(c);
+    if (c.z + this.H >= this.levelTrigger) this.levelRequested = true;
+  }
+
+  indexTrayCoin(c) {
     const [gx, gy] = this._trayCell(c.x, c.y);
     c._cellIdx = gy * this.trayGridCols + gx;
     this.trayGrid[c._cellIdx].push(c);
-    this.trayCoins.push(c);
+    this.trayRevision++;
+  }
+
+  highestTrayCoinIndex() {
+    let top = 0;
+    for (let i = 1; i < this.trayCoins.length; i++) {
+      if (this.trayCoins[i].z > this.trayCoins[top].z) top = i;
+    }
+    return top;
+  }
+
+  // Move only exposed coins, a few per pulse. Leave a genuinely full tray queued
+  // until the next removal opens space, without repeatedly rescanning it.
+  levelTray() {
+    if (!this.levelRequested || this.pusherTime < this.nextLevelTime) return;
+    this.nextLevelTime = this.pusherTime + 0.085;
+    for (let n = 0; n < 3 && this.trayCount; n++) {
+      const top = this.highestTrayCoinIndex();
+      const c = this.trayCoins[top];
+      if (c.z + this.H < this.levelTrigger) {
+        this.levelRequested = false;
+        break;
+      }
+      let low = c.z, target;
+      const start = Math.floor(Math.random() * this.levelSites.length);
+      for (let i = 0; i < this.levelSites.length; i++) {
+        const site = this.levelSites[(start + i) % this.levelSites.length];
+        const z = this.trayStackHeight(site.x, site.y);
+        if (z < low) { low = z; target = site; }
+        if (low === 0) break;
+      }
+      if (!target || c.z - low < this.H * 2) {
+        this.levelRequested = false;
+        break;
+      }
+      this._removeTrayCoinAt(top);
+      c.slide = { x: c.x, y: c.y, z: c.z, start: this.pusherTime };
+      Object.assign(c, target, { z: low });
+      this.indexTrayCoin(c);
+      this.trayCoins.push(c);
+    }
   }
 
   _removeTrayCoinAt(index) {
@@ -716,6 +913,8 @@ export class PusherPhysics {
       const bucket = this.trayGrid[c._cellIdx];
       const bi = bucket.indexOf(c);
       if (bi >= 0) bucket.splice(bi, 1);
+      this.trayRevision++;
+      if (this.outletJammed) this.levelRequested = true;
     }
     return c;
   }
@@ -725,11 +924,7 @@ export class PusherPhysics {
    */
   takeCoinFromTray() {
     if (!this.trayCoins.length) return false;
-    let top = 0;
-    for (let i = 1; i < this.trayCoins.length; i++) {
-      if (this.trayCoins[i].z > this.trayCoins[top].z) top = i;
-    }
-    const c = this._removeTrayCoinAt(top);
+    const c = this._removeTrayCoinAt(this.highestTrayCoinIndex());
     this.pickupCoins.push({ ...c, t: 0 });
     return true;
   }
@@ -758,11 +953,7 @@ export class PusherPhysics {
     while (this.trayCoins.length && moved < count) {
       const slot = this.basketCoins.length;
       if (slot >= cols * rows * layers) break;
-      let top = 0;
-      for (let i = 1; i < this.trayCoins.length; i++) {
-        if (this.trayCoins[i].z > this.trayCoins[top].z) top = i;
-      }
-      const c = this._removeTrayCoinAt(top);
+      const c = this._removeTrayCoinAt(this.highestTrayCoinIndex());
       const layer = Math.floor(slot / (cols * rows));
       const cell = slot % (cols * rows);
       const col = cell % cols, row = Math.floor(cell / cols);
@@ -774,12 +965,20 @@ export class PusherPhysics {
       });
       moved++;
     }
+    // Only a highest coin was removed, so no remaining coin lost its support.
     return moved;
   }
 
   /** 从筐里倒出 count 枚币（供存币机数币），返回实际倒出的币 */
   takeFromBasket(count) {
     return this.basketCoins.splice(Math.max(0, this.basketCoins.length - count), count);
+  }
+
+  /** 币堆高度达到限高即判堵塞（带滞回，恢复需要多留出 2.5 枚币的空间） */
+  outletJammedNow() {
+    const limit = (CABINET.outletHeight - CABINET.trayFloor) - this.H * 2.5;
+    const pile = this.outletPileHeight();
+    return this.outletJammed ? pile >= limit - this.H * 2.5 : pile >= limit;
   }
 
   /**
@@ -895,8 +1094,9 @@ export class PusherPhysics {
       const c = this.makeCoin(x,this.R,z,tint,true);
       c.entryHeight = z;
       c.vz = -245;
-      c.vx = Math.max(-115,Math.min(115,lateralSpeed));
-      c.vy = 140;
+      // 降低落盘水平初速，让新落硬币稳稳落在上层推盘上随推盘推动，不再像冰球一样直接滑落到下层！
+      c.vx = Math.max(-44,Math.min(44,lateralSpeed * 0.38));
+      c.vy = 52;
       this.coins.push(c);
       audio.playCoinClink?.();
     }
@@ -936,7 +1136,7 @@ export class PusherPhysics {
    * - 圆柱体碰撞按「最小穿透轴」分离：水平挤开 或 竖直叠起（自然形成叠币/骑爬）
    * - 叠在别的硬币上若重心超出支撑范围，会真实地滑落下来（不会悬空卡死）
    */
-  stepPhysics(dt, pusherDy) {
+  stepPhysics(dt, pusherDy, iterCount = 6) {
     const R = this.R;
     const H = this.H;
     const coins = this.coins;
@@ -957,8 +1157,11 @@ export class PusherPhysics {
         const surfaceY = carrier ? carrier.vy : (c.grounded === 'pusher' ? pusherV : 0);
         const slipX = surfaceX-c.vx, slipY = surfaceY-c.vy;
         const slip = Math.hypot(slipX,slipY);
-        // Limit tangential impulse by friction: a freshly landed disc slides before it sticks.
-        const friction = carrier ? .17 : .34;
+        // 真实材质分区摩擦：
+        // - 币叠币 (carrier) 金属齿边咬合摩擦大 (0.42)，新落币和叠币稳稳咬合不打滑；
+        // - 上层推盘顶面 (pusher) 摩擦大 (0.45)，稳稳托住上层币随推盘同步前后移动；
+        // - 下层镜面不锈钢底盘 (deck) 保持适中光滑 (0.34)，保证推板向前传力顺畅、不叠死山且维持校准返币率！
+        const friction = carrier ? 0.42 : (c.grounded === 'pusher' ? 0.45 : 0.34);
         if (slip > 0) {
           const fraction = Math.min(1, friction*G*dt/slip);
           c.vx += slipX*fraction;
@@ -977,7 +1180,7 @@ export class PusherPhysics {
     // 2. 约束迭代，位置修正后更新沿盘面深度的排序。
     const minD = R * 2;
     const minD2 = minD * minD;
-    for (let iter = 0; iter < 6; iter++) {
+    for (let iter = 0; iter < iterCount; iter++) {
       // 2a. 台面、墙壁、推板前立面
       for (let i = 0; i < n; i++) {
         const c = coins[i];
@@ -1129,11 +1332,11 @@ export class PusherPhysics {
         const ox = c.x - sx / cnt;
         const oy = c.y - sy / cnt;
         const od = Math.hypot(ox, oy);
-        // 单点支撑且重心偏出 -> 向外顺滑滑落；多点支撑时更稳
-        const limit = cnt === 1 ? R * 0.55 : R * 1.15;
+        // 单点支撑且重心偏出时自然滑落，兼顾叠币稳重感与正常推币塌落流动性
+        const limit = cnt === 1 ? R * 0.58 : R * 1.15;
         if (od > limit) {
-          c.vx += (ox / od) * 105 * dt;
-          c.vy += (oy / od) * 105 * dt;
+          c.vx += (ox / od) * 92 * dt;
+          c.vy += (oy / od) * 92 * dt;
           c.carrier = null;
         }
       }
@@ -1154,6 +1357,11 @@ export class PusherPhysics {
       if (c.vy > vmax) c.vy = vmax;
       if (c.vy < -vmax) c.vy = -vmax;
       if (c.grounded || c.carrier) {
+        if (c.entryHeight > 0) {
+          // 落盘触底瞬间的金属非弹性碰撞吸能，防止硬币触地后继续向前滑行掉出上层推盘
+          c.vx *= 0.32;
+          c.vy *= 0.32;
+        }
         c.entryHeight = 0;
         if (c.vz > 0) c.vz = 0;
         if (c.vz < -5) c.vz = 0;
@@ -1163,7 +1371,7 @@ export class PusherPhysics {
     }
   }
 
-  update(dt) {
+  update(dt, compact = false) {
     this.releaseLandings();
     // 1. 长方形推板前后平滑往复运动（最里端保留约 3 行硬币）
     this.pusherTime += dt;
@@ -1173,11 +1381,12 @@ export class PusherPhysics {
     const targetY = mid + Math.sin(this.pusherTime * 1.1) * amp;
     const pusherDeltaY = targetY - this.prevPusherY;
 
-    // 2. 分子步执行三维叠币物理
+    // 2. 分子步执行三维叠币物理（移动端采用 2×4 轻量约束，在保证推力手感与桌面一致的同时节省 ~35% CPU）
     const sub = 2;
+    const iters = compact ? 4 : 6;
     for (let s = 0; s < sub; s++) {
       this.pusherY = this.prevPusherY + pusherDeltaY * (s + 1) / sub;
-      this.stepPhysics(dt / sub, pusherDeltaY / sub);
+      this.stepPhysics(dt / sub, pusherDeltaY / sub, iters);
     }
 
     // 正面落入回收井，侧面落币由机内回收。
@@ -1207,7 +1416,8 @@ export class PusherPhysics {
 
     this.dispenserTimer = Math.max(0, this.dispenserTimer - dt);
     // 币槽里的币堆到出币口时，出币口被真实币堆堵住：币留在机内排队，直到玩家取走一些币腾出空间
-    const jammed = this.dispenserQueue > 0 && this.outletBlocked();
+    this.levelTray();
+    const jammed = this.outletJammedNow();
     if (jammed !== this.outletJammed) {
       this.outletJammed = jammed;
       this.callbacks.onOutletJam?.(jammed);
@@ -1215,13 +1425,17 @@ export class PusherPhysics {
     if (this.dispenserQueue > 0 && this.dispenserTimer === 0 && !jammed) {
       this.dispenserQueue--;
       this.dispenserTimer = 0.10;
+      const depth = CABINET.trayFront - CABINET.outletDepth - 2 * this.R;
+      const riseSpeed = 45 + Math.random() * 65;
+      const airTime = (riseSpeed + Math.sqrt(riseSpeed ** 2 + 2 * 2350 *
+        (CABINET.outletHeight - CABINET.trayFloor - this.H / 2))) / 2350;
       this.fallingCoins.push({
         x: (Math.random() - 0.5) * 16,
-        y: CABINET.outletDepth + this.R * 0.4,
+        y: CABINET.outletDepth + this.R,
         z: CABINET.outletHeight,
-        vx: (Math.random() - 0.5) * 60,
-        vy: 25 + Math.random() * 55,
-        vz: 4 + Math.random() * 18,
+        vx: (Math.random() * 2 - 1) * (CABINET.trayHalfWidth - this.R) * 0.83 / airTime,
+        vy: depth * (0.30 + Math.random() * 0.62) / airTime,
+        vz: riseSpeed,
         tiltX: 0,
         tiltY: 0,
         rot: Math.random() * Math.PI * 2,

@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="hall-server" content="" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=3d18" />
+  <link rel="stylesheet" href="style.css?v=lobby1" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -55,7 +56,7 @@
         <div class="canvas-stage" id="canvas-stage">
           <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
           <div id="hall-hud">
-            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><h1>星光游戏厅</h1></header>
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">正在连接公共大厅…</span><button type="button" id="hall-solo" hidden>单人游玩</button></div></div></header>
             <div class="hall-controls"><span>WASD / 方向键移动</span></div>
             <div class="hall-prompt" aria-live="polite">
               <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
@@ -80,15 +81,6 @@
           </div>
           <div id="scene-error" role="alert" hidden></div>
           <div class="toast-layer" id="toast-layer"></div>
-          <!-- 出币口被币堆堵住时，右下角出现的收币提示 -->
-          <div class="jam-panel" id="jam-panel" hidden>
-            <div class="jam-title">⛔ 出币口被币堆堵住</div>
-            <div class="jam-desc">把币槽里的币收进前方收币筐，币堆降下后自动恢复出币</div>
-            <button type="button" class="jam-btn" id="btn-collect">
-              <span>🧺 收币进筐</span><small id="collect-progress">0 / 0</small>
-            </button>
-            <div class="jam-meter"><i id="jam-meter-fill"></i></div>
-          </div>
         </div>
 
         <!-- 底部立体街机操控台 -->
@@ -124,6 +116,13 @@
 
       <!-- 右侧状态 & 快速测试面板 -->
       <aside class="side-panel" id="side-panel">
+        <section class="panel-card jam-panel" id="jam-panel" hidden aria-label="机前收币">
+          <div class="jam-title">机前收币槽</div>
+          <button type="button" class="jam-btn" id="btn-collect" aria-describedby="collect-progress">
+            <span>收币进筐</span>
+          </button>
+          <small id="collect-progress"></small>
+        </section>
         <div class="panel-card">
           <h3>🎮 当前模式</h3>
           <div class="mode-badge" id="ui-mode-badge">主游戏 · 推币抽奖</div>
@@ -236,6 +235,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=3d18"></script>
+  <script type="module" src="js/main.js?v=mobile3"></script>
 </body>
 </html>

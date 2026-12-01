@@ -51,6 +51,48 @@ npx serve -l 8765
 
 启动后在浏览器访问 `http://localhost:8765/` 即可开始游玩（需支持 WebGL 2）。
 
+## 多人游戏厅
+
+安装 Python 3.11 或更高版本后，在仓库根目录启动大厅服务。它会同时提供游戏页面和 WebSocket 连接。
+
+```bash
+python -m pip install -r server/requirements.txt
+python server/hall.py
+```
+
+本机打开 `http://127.0.0.1:8766/`。两个独立标签页可以操作两个游客；刷新同一标签页可找回短暂保留的座位。使用手机在同一局域网测试时，以 `python server/hall.py --host 0.0.0.0` 启动，并用电脑的局域网 IP 和端口 8766 访问。只启动静态文件服务器时，可以打开 `?solo` 直接进入单人模式。
+
+游客移动、三台机位的占用和离座由大厅服务同步。断开连接后座位保留 15 秒。机台物理、奖池和会员卡在当前页面内运行；刷新会重置这些本地数据。
+
+### 用公网 IP 直接进入大厅
+
+Ubuntu 上的 Nginx 可以用同一个地址提供游戏页面、素材和联机连接。部署后，玩家在浏览器打开 `http://121.41.208.184/` 就会加入大厅。页面会自动连接当前主机的 `/ws`。
+
+1. 将 `index.html`、`style.css`、`js/`、`assets/`、`vendor/` 和 `server/` 放在 `/opt/coin-pusher/current/`。在 `/opt/coin-pusher/venv` 建立 Python 虚拟环境，并用该环境的 pip 安装 `server/requirements.txt`。
+2. 将 `server/deploy/coin-pusher.service` 安装到 `/etc/systemd/system/`，运行 `systemctl daemon-reload` 和 `systemctl enable --now coin-pusher`。用 `curl -I http://127.0.0.1:8766/` 确认服务可用。
+3. 将 `server/deploy/nginx.conf` 作为该 IP 的独立站点加入 Nginx 已启用的配置。若已有匹配此 IP 的站点，先合并该站点的路由。运行 `nginx -t` 成功后再运行 `systemctl reload nginx`。公网只需访问 Nginx 的 80 端口。
+4. 用两台设备打开公网首页，确认大厅显示两位在线游客，并验证两人无法同时坐在同一台机器前。
+
+### 发布到 GitHub Pages
+
+1. 在公网服务器运行同一份 `server/hall.py`，监听 `127.0.0.1:8766`，并交给进程管理器保持运行。
+2. 将大厅域名解析到 `121.41.208.184`，由 HTTPS 反向代理在 443 端口把 `/ws` 转发到本机服务。例如使用 Caddy，将以下示例中的域名换成自己的真实域名，并确保能取得浏览器信任的证书。
+
+   ```caddyfile
+   hall.example.com {
+       reverse_proxy /ws 127.0.0.1:8766
+   }
+   ```
+
+3. 把 `index.html` 中 `<meta name="hall-server" content="">` 的内容设为实际的 `wss://大厅域名/ws`，再发布静态页面。留空时，GitHub Pages 上默认连接 `wss://121.41.208.184/ws`，这条路径要求代理提供对该 IP 有效的受信证书；本地页面默认连接同源的 `/ws`。服务默认接受 `https://cheyennei.github.io`，其他前端域名可用环境变量 `HALL_ORIGINS` 显式添加，多个来源用逗号分隔。
+4. 分别用 Wi-Fi 和移动网络打开 Pages 游戏网址，确认显示两个在线游客，再验证同一把椅子只能由一人入座。
+
+运行联机回归测试：
+
+```bash
+python -m unittest discover -s tests -p test_hall.py
+```
+
 ## 📁 目录结构
 
 ```text

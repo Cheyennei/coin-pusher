@@ -1,5 +1,5 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { MACHINE_COUNT, machineX, HALL } from './config.js?v=3d18';
+import { MACHINE_COUNT, machineX, HALL } from './config.js?v=3d34';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 
@@ -26,6 +26,7 @@ function print(width,height,paint) {
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
   texture.anisotropy = 4;
+  texture.userData = { canvas };
   return texture;
 }
 
@@ -51,11 +52,11 @@ const carpet = () => print(256,256,(c,w,h) => {
   }
 });
 
-function makeAvatar(parent) {
+export function makeAvatar(parent, jacket = 0xb64c39) {
   const root = new T.Group(), hips = new T.Group();
   parent.add(root);
   root.add(hips);
-  const jacket=0xb64c39, trim=0xf1d8ac, denim=0x26364b, hair=0x332a31, skin=0xd9956e;
+  const trim=0xf1d8ac, denim=0x26364b, hair=0x332a31, skin=0xd9956e;
   box(hips,jacket,0,145,0,280,298,154);
   box(hips,trim,0,14,0,279,25,157);
   box(hips,denim,0,-15,0,230,72,138);
@@ -83,7 +84,12 @@ function makeAvatar(parent) {
     box(arm,skin,0,-244,-2,68,58,83);
     legs.push(leg); knees.push(knee); arms.push(arm);
   }
-  return { root, pose(stride, sit) {
+  const jacketParts = [];
+  root.traverse(mesh => { if (mesh.material === materials.get(jacket)) jacketParts.push(mesh); });
+  return { root, setJacket(color) {
+    if (!materials.has(color)) materials.set(color, new T.MeshStandardMaterial({color, roughness: .65}));
+    for (const mesh of jacketParts) mesh.material = materials.get(color);
+  }, pose(stride, sit) {
     hips.position.y=501-87*sit+Math.abs(stride)*9;
     for(let i=0;i<2;i++) {
       const swing=(i ? -stride : stride)*(1-sit);
@@ -115,36 +121,48 @@ function makeDepositKiosk(parent, x, z, reach) {
   kiosk.position.set(x, 0, z);
   parent.add(kiosk);
 
-  const navy = 0x1d3348, brass = 0xc1975e, steel = 0xa9b8c4;
+  const navy = 0x1d3348, brass = 0xc1975e;
   // 柜台主体与台面
   box(kiosk, navy, 0, 330, 0, 520, 660, 300);
   box(kiosk, brass, 0, 672, 0, 548, 24, 326);
   box(kiosk, 0x2b4a63, 0, 360, 156, 470, 560, 12);
-  // 台面前沿斜面 + 投币口
+  // 台面前沿斜面 + 中央投币漏斗
   const lip = box(kiosk, 0x14232f, 0, 646, 178, 430, 52, 60);
   lip.rotation.x = -0.5;
-  cylinder(kiosk, 0x0b1014, 0, 652, 196, 96, 14, 96).rotation.x = Math.PI / 2;
+  const funnel = new T.Mesh(new T.CylinderGeometry(46, 34, 16, 24), new T.MeshStandardMaterial({ color: 0x0b1014, metalness: .5, roughness: .45 }));
+  funnel.position.set(0, 690, 120);
+  funnel.castShadow = true;
+  kiosk.add(funnel);
+  const funnelRim = new T.Mesh(new T.TorusGeometry(46, 4, 8, 28), materials.get(0xc1975e));
+  funnelRim.position.set(0, 698, 120);
+  funnelRim.rotation.x = Math.PI / 2;
+  kiosk.add(funnelRim);
 
   // 旋转数币转盘（黄铜大圆盘，绕 Y 轴缓慢旋转）
   const turntable = new T.Group();
-  turntable.position.set(0, 700, 40);
+  turntable.position.set(0, 688, -10);
   kiosk.add(turntable);
-  for (let i = 0; i < 8; i++) {
-    const a = i * Math.PI / 4;
-    const pin = cylinder(turntable, 0xe9d7a8, Math.cos(a) * 104, 14, Math.sin(a) * 104, 14, 22, 14);
+  const disc = new T.Mesh(new T.CylinderGeometry(178, 178, 14, 40), materials.get(0xb08b4a));
+  disc.castShadow = true;
+  turntable.add(disc);
+  const discTop = new T.Mesh(new T.CylinderGeometry(160, 160, 3, 40), materials.get(0xd9b66c));
+  discTop.position.y = 8;
+  turntable.add(discTop);
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5;
+    const pin = cylinder(turntable, 0xf3e2b6, Math.cos(a) * 124, 14, Math.sin(a) * 124, 13, 20, 13);
     pin.castShadow = true;
   }
-  cylinder(turntable, 0x7c5f2e, 0, 12, 0, 40, 12, 40);
+  cylinder(turntable, 0x7c5f2e, 0, 14, 0, 44, 12, 44);
 
-  // 背部立屏
-  box(kiosk, 0x14232f, 0, 900, -120, 470, 460, 60);
+  // 背部立屏（底边紧贴台面后沿，不留缝）
+  box(kiosk, 0x14232f, 0, 900, -128, 470, 470, 56);
   const screen = print(512, 320, (c, w, h) => {
     c.fillStyle = '#08151c'; c.fillRect(0, 0, w, h);
     c.fillStyle = '#7dd3fc'; c.font = 'bold 34px "Microsoft YaHei", sans-serif';
     c.textAlign = 'center'; c.fillText('COIN DEPOSIT', w / 2, 54);
   });
-  panel(kiosk, screen, 0, 900, -88, 430, 400);
-
+  panel(kiosk, screen, 0, 900, -98, 430, 410);
   // 顶部招贴灯箱
   box(kiosk, brass, 0, 1150, -120, 500, 70, 70);
   const marquee = print(512, 96, (c, w, h) => {
@@ -161,7 +179,7 @@ function makeDepositKiosk(parent, x, z, reach) {
   ring.rotation.x = Math.PI / 2;
   kiosk.add(ring);
 
-  return { group: kiosk, turntable, screenCtx: screen, ring };
+  return { group: kiosk, turntable, screenTex: screen, ring };
 }
 
 function arcadeProp(parent,x,z,color,screen) {  const cabinet=new T.Group();

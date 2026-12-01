@@ -689,88 +689,25 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
   #hall-interact kbd { display: none; }
 }
 
-/* ===== 出币口堵塞 · 右下角收币提示 ===== */
-.jam-panel {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 268px;
-  padding: 12px 13px 11px;
-  border-radius: 12px;
-  background: linear-gradient(165deg, #3a0f14ee, #1b0a0dee);
-  border: 2px solid #ef4444;
-  box-shadow: 0 10px 30px #000a, 0 0 0 1px #7f1d1d inset;
-  color: #ffe4e6;
-  z-index: 5;
-  animation: jamIn .28s ease-out;
-}
-
+/* 入座后的常驻收币操作 */
+.jam-panel { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px 12px; }
 .jam-panel[hidden] { display: none; }
-
-@keyframes jamIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
-}
-
-.jam-title {
-  font: 900 13.5px "Microsoft YaHei", sans-serif;
-  color: #fecaca;
-  animation: jamBlink 1.2s ease-in-out infinite;
-}
-
-@keyframes jamBlink { 50% { opacity: .55; } }
-
-.jam-desc {
-  margin: 5px 0 9px;
-  font: 12px/1.5 "Microsoft YaHei", sans-serif;
-  color: #fca5a5;
-}
-
+.jam-title { font-weight: 700; color: #f8e4b6; }
+.jam-panel.blocked .jam-title { color: #ffac87; }
+#collect-progress { font-size: 12px; color: #b9c6d0; font-variant-numeric: tabular-nums; }
 .jam-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 8px 11px;
-  border-radius: 8px;
-  border: 1px solid #fca5a5;
-  background: linear-gradient(180deg, #fbbf24, #d97706);
-  color: #2a1500;
-  font: 900 13px "Microsoft YaHei", sans-serif;
-  cursor: pointer;
+  grid-column: 2; grid-row: 1 / 3;
+  padding: 10px 14px; border: 1px solid #ffd976; border-radius: 8px;
+  background: #ffd168; color: #302313; font: inherit; font-weight: 700; cursor: pointer;
 }
-
-.jam-btn small {
-  font: 700 11px monospace;
-  color: #451a03;
-  opacity: .85;
-}
-
-.jam-btn.collecting {
-  background: linear-gradient(180deg, #86efac, #16a34a);
-  border-color: #bbf7d0;
-}
-
-.jam-btn.collecting::after {
-  content: " 暂停";
-  font-weight: 700;
-}
-
-.jam-meter {
-  margin-top: 8px;
-  height: 6px;
-  border-radius: 3px;
-  background: #450a0a;
-  overflow: hidden;
-}
-
-.jam-meter i {
-  display: block;
-  height: 100%;
-  width: 0;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #fbbf24, #ef4444);
-  transition: width .18s linear;
+.jam-btn.collecting { background: #90e1ba; border-color: #acf2d0; }
+.jam-btn:disabled { opacity: .55; cursor: default; }
+@media (max-width: 920px) {
+  body[data-location="machine"] .jam-panel {
+    position: fixed; bottom: max(8px, env(safe-area-inset-bottom)); right: 8px; z-index: 5;
+    max-width: calc(100vw - 16px); padding: 8px 10px; background: #14202c;
+  }
+  body[data-location="machine"] .app-shell { padding-bottom: 84px; }
 }
 
 /* ===== 游戏厅 HUD 钱包 & 存币机弹窗 ===== */
@@ -888,3 +825,7 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
   color: #2a1500;
 }
 .deposit-btn:disabled { opacity: .5; cursor: default; }
+
+.hall-connection { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: #cce6e1; font-size: 13px; }
+#hall-solo { background: #162b37; color: #fff1d6; border: 1px solid #998462; padding: 3px 8px; border-radius: 5px; }
+#hall-interact:disabled { opacity: .55; cursor: default; }

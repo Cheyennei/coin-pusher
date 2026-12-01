@@ -1,8 +1,8 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js?v=3d18';
-import { buildCabinet, decal } from './cabinet.js?v=3d18';
-import { paintLanes, paintShield } from './cabinet-art.js?v=3d18';
-import { canvasTexture, studioReflections } from './cabinet-textures.js?v=3d18';
+import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js?v=3d34';
+import { buildCabinet, decal } from './cabinet.js?v=mobile3';
+import { paintLanes, paintShield } from './cabinet-art.js?v=3d34';
+import { canvasTexture, studioReflections } from './cabinet-textures.js?v=3d34';
 
 function display(width, height, scale = 2) {
   const { ctx, texture } = canvasTexture(width * scale, height * scale);
@@ -12,28 +12,40 @@ function display(width, height, scale = 2) {
   return { ctx, texture, width, height };
 }
 
+// 共享收币筐材质与代币材质：三连机共用同一套材质与几何体，大幅降低显存与着色器编译开销
+let sharedBasketMats = null;
+function getBasketMaterials(compact) {
+  if (sharedBasketMats) return sharedBasketMats;
+  sharedBasketMats = {
+    acrylic: compact
+      ? new T.MeshBasicMaterial({ color: 0xbfe9ff, transparent: true, opacity: .24, side: T.DoubleSide, depthWrite: false })
+      : new T.MeshPhysicalMaterial({
+        color: 0xbfe9ff, metalness: .05, roughness: .12, clearcoat: 1,
+        transparent: true, opacity: .26, side: T.DoubleSide, depthWrite: false,
+      }),
+    chrome: new T.MeshStandardMaterial({ color: 0xd8e2ea, metalness: .92, roughness: .18 }),
+    dark: new T.MeshStandardMaterial({ color: 0x1a2226, metalness: .4, roughness: .5 }),
+  };
+  return sharedBasketMats;
+}
+
 /**
  * 机台前可搬运的收币筐：半透明亚克力筐身 + 金属筐沿 + 前脸计数灯牌
  */
-function buildBasket(parent, pusher) {
+function buildBasket(parent, pusher, compact) {
   const W = CABINET.basketHalfW, back = CABINET.basketBackZ, front = CABINET.basketFrontZ;
   const floor = CABINET.basketFloor, wall = CABINET.basketWall;
   const group = new T.Group();
   group.position.set(CABINET.basketOffsetX, 0, 0);
   parent.add(group);
 
-  const acrylic = new T.MeshPhysicalMaterial({
-    color: 0xbfe9ff, metalness: .05, roughness: .12, clearcoat: 1,
-    transparent: true, opacity: .26, side: T.DoubleSide, depthWrite: false,
-  });
-  const chrome = new T.MeshStandardMaterial({ color: 0xd8e2ea, metalness: .92, roughness: .18 });
-  const dark = new T.MeshStandardMaterial({ color: 0x1a2226, metalness: .4, roughness: .5 });
+  const { acrylic, chrome, dark } = getBasketMaterials(compact);
   const midZ = (back + front) / 2, depth = front - back, midY = (floor + wall) / 2;
 
   // 筐底
   const base = new T.Mesh(new T.BoxGeometry(W * 2, 4, depth), dark);
   base.position.set(0, floor, midZ);
-  base.receiveShadow = true;
+  base.receiveShadow = !compact;
   group.add(base);
 
   // 四面亚克力挡板
@@ -53,7 +65,7 @@ function buildBasket(parent, pusher) {
   ]) {
     const rim = new T.Mesh(new T.BoxGeometry(w, 7, d), chrome);
     rim.position.set(x, wall + 2, z);
-    rim.castShadow = true;
+    rim.castShadow = !compact;
     group.add(rim);
   }
   // 前脸计数灯牌
@@ -89,20 +101,31 @@ function buildBasket(parent, pusher) {
   };
 }
 
+let sharedCoinVisual = null;
+function getCoinVisual(thickness, compact) {
+  if (sharedCoinVisual) return sharedCoinVisual;
+  const geometry = new T.CylinderGeometry(BOARD_COIN_RADIUS, BOARD_COIN_RADIUS, thickness, compact ? 12 : 24);
+  const stamp = new T.TextureLoader().load(new URL('../assets/token-face.webp', import.meta.url).href);
+  stamp.colorSpace = T.SRGBColorSpace;
+  stamp.anisotropy = 4;
+  const edge = new T.MeshStandardMaterial({ color: 0xd2d4d2, metalness: .8, roughness: .25 });
+  const face = new T.MeshStandardMaterial({ map: stamp, bumpMap: compact ? null : stamp, bumpScale: .32, metalness: .81, roughness: .28 });
+  sharedCoinVisual = { geometry, materials: [edge, face, face] };
+  return sharedCoinVisual;
+}
+
 class CoinMeshes {
-  constructor(scene, thickness) {
+  constructor(scene, thickness, compact, initialCap = 256, isStatic = false) {
     this.scene = scene;
-    this.geometry = new T.CylinderGeometry(BOARD_COIN_RADIUS, BOARD_COIN_RADIUS, thickness, 32);
-    const stamp = new T.TextureLoader().load(new URL('../assets/token-face.webp', import.meta.url).href);
-    stamp.colorSpace = T.SRGBColorSpace;
-    stamp.anisotropy = 4;
-    const edge = new T.MeshStandardMaterial({ color: 0xd2d4d2, metalness: .8, roughness: .25 });
-    const face = new T.MeshStandardMaterial({ map: stamp, bumpMap: stamp, bumpScale: .32, metalness: .81, roughness: .28 });
-    this.materials = [edge, face, face];
+    this.compact = compact;
+    this.isStatic = isStatic;
+    const shared = getCoinVisual(thickness, compact);
+    this.geometry = shared.geometry;
+    this.materials = shared.materials;
     this.pose = new T.Object3D();
     this.gold = new T.Color(0xf1eeeb);
     this.silver = new T.Color(0xd0e4fa);
-    this.resize(256);
+    this.resize(initialCap);
   }
 
   resize(capacity) {
@@ -112,10 +135,10 @@ class CoinMeshes {
     }
     this.capacity = capacity;
     this.mesh = new T.InstancedMesh(this.geometry, this.materials, capacity);
-    this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.mesh.instanceMatrix.setUsage(this.isStatic ? T.StaticDrawUsage : T.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
+    this.mesh.castShadow = !this.compact && !this.isStatic;
+    this.mesh.receiveShadow = !this.compact;
     this.scene.add(this.mesh);
   }
 
@@ -140,25 +163,34 @@ class CoinMeshes {
 }
 
 /**
- * 三连机中的一台机器的 3D 视图：独立机柜模型 + 独立大屏/亮灯/特效贴图 + 独立硬币实例网格
+ * 三连机中的一台机器的 3D 视图：独立机柜模型 + 独立大屏/亮灯/特效贴图 + 动静分离硬币实例网格
  */
 class UnitView {
-  constructor(scene, unit) {
+  constructor(scene, unit, compact, index = 0) {
     this.unit = unit;
     this.group = new T.Group();
     this.group.position.x = unit.x;
     scene.add(this.group);
+    // 手机与桌面统一采用 2× 高清动态屏贴图（配合脏检查与帧率节流，放大依然清晰锐利）
+    const scale = 2;
     this.displays = {
-      lcd: display(L.SCREEN_W + 24, L.SCREEN_H + 24),
-      lanes: display(L.BOARD_RIGHT - L.BOARD_LEFT, L.HOLE_H + 8),
-      shield: display(L.SPIN_W + 12, L.SPIN_H + 12),
+      lcd: display(L.SCREEN_W + 24, L.SCREEN_H + 24, scale),
+      lanes: display(L.BOARD_RIGHT - L.BOARD_LEFT, L.HOLE_H + 8, scale),
+      shield: display(L.SPIN_W + 12, L.SPIN_H + 12, scale),
     };
-    this.parts = buildCabinet(this.group, unit.board, unit.pusher, this.displays);
+    this.parts = buildCabinet(this.group, unit.board, unit.pusher, this.displays, compact);
     this.fx = display(L.W, 740, 1);
     this.fxPlane = decal(this.group, 0, CABINET.boardTop - 370, 45, L.W, 740, this.fx.texture, true);
-    this.basket = buildBasket(this.group, unit.pusher);
-    this.coins = new CoinMeshes(this.group, unit.pusher.H);
-    this.lastDisplay = -Infinity;
+    this.basket = buildBasket(this.group, unit.pusher, compact);
+    // 动静分离：动态币（钉板/推盘/落币）每帧更新；静态币（币槽/收币筐）仅在币数变化或滑落动画时重建，消除千枚静止币每帧矩阵开销！
+    this.coins = new CoinMeshes(this.group, unit.pusher.H, compact, 256, false);
+    this.staticCoins = new CoinMeshes(this.group, unit.pusher.H, compact, 256, true);
+    this.lastStaticKey = '';
+    this.lastLanesKey = '';
+    this.lastShieldGlow = null;
+    // 错峰刷新三台机大屏，避免同一帧集中上传 3 份 Canvas 纹理导致手机掉帧
+    this.lastDisplay = -1000 + index * 160;
+    this.lastRender = -Infinity;
   }
 
   updateDisplays() {
@@ -176,16 +208,31 @@ class UnitView {
     lcd.ctx.restore();
     lcd.texture.needsUpdate=true;
 
-    lanes.ctx.fillStyle='#393238';
-    lanes.ctx.fillRect(0,0,lanes.width,lanes.height);
-    lanes.ctx.save();
-    lanes.ctx.translate(-L.BOARD_LEFT,4-L.HOLE_Y);
-    paintLanes(lanes.ctx, board);
-    lanes.ctx.restore();
-    lanes.texture.needsUpdate=true;
-    shield.ctx.clearRect(0,0,shield.width,shield.height);
-    paintShield(shield.ctx,board);
-    shield.texture.needsUpdate=true;
+    // 底部 8 洞亮灯状态脏检查：无变化时跳过重绘与 texImage2D 上传
+    const hasFlash = board.holeFlash.some(f => f > 0.01);
+    const lanesKey = hasFlash
+      ? `F:${board.holeFlash.map(f => (f * 20 | 0)).join(',')}`
+      : `${board.allHolesActive ? 1 : 0}|${board.litSlots.join(',')}|${board.currentOutSymbols.join(',')}`;
+    if (lanesKey !== this.lastLanesKey) {
+      this.lastLanesKey = lanesKey;
+      lanes.ctx.fillStyle='#393238';
+      lanes.ctx.fillRect(0,0,lanes.width,lanes.height);
+      lanes.ctx.save();
+      lanes.ctx.translate(-L.BOARD_LEFT,4-L.HOLE_Y);
+      paintLanes(lanes.ctx, board);
+      lanes.ctx.restore();
+      lanes.texture.needsUpdate=true;
+    }
+
+    // BONUS SPIN 蓝盾闪烁状态脏检查：只在灯珠亮灭切换时重绘上传
+    const shieldGlow = board.spinFlash > 0 || Math.sin(board.ledPhase * 8) > -.45;
+    if (shieldGlow !== this.lastShieldGlow) {
+      this.lastShieldGlow = shieldGlow;
+      shield.ctx.clearRect(0,0,shield.width,shield.height);
+      paintShield(shield.ctx,board);
+      shield.texture.needsUpdate=true;
+    }
+
     this.fxPlane.visible = effects.particles.length + effects.texts.length > 0;
     if (this.fxPlane.visible) {
       this.fx.ctx.clearRect(0,0,L.W,740);
@@ -194,7 +241,9 @@ class UnitView {
     }
   }
 
-  render(now, displayInterval) {
+  render(now, displayInterval, updateInterval) {
+    if (now - this.lastRender < updateInterval) return;
+    this.lastRender = now;
     const {board:b,pusher:p} = this.unit;
     if (now-this.lastDisplay >= displayInterval) {
       this.updateDisplays();
@@ -206,10 +255,11 @@ class UnitView {
     this.parts.shield.position.x=b.spinX-L.W/2;
     this.parts.outletIndicator.emissiveIntensity = p.fallingCoins.length ? 2.5 : .18;
     this.basket.update();
+
+    // 1) 动态硬币（钉板、推盘、入井、出币落下、投币拾取动画）
     const coins=this.coins;
     coins.begin(b.coins.length+p.coins.length+
-      p.intakeCoins.length+p.fallingCoins.length+p.pickupCoins.length+p.trayCoins.length+
-      p.basketCoins.length);
+      p.intakeCoins.length+p.fallingCoins.length+p.pickupCoins.length);
     for (const c of b.coins) {
       coins.add(c.x-L.W/2, CABINET.boardTop-c.y, p.R, Math.PI/2, c.rot, 0, c.isFreeStacker);
     }
@@ -220,49 +270,79 @@ class UnitView {
     }
     for (const c of p.intakeCoins) coins.add(c.x,c.z,c.y,c.tiltX,c.rot,c.tiltY,c.tint==='silver');
     for (const c of p.fallingCoins) coins.add(c.x,c.z,c.y,c.tiltX,c.rot,c.tiltY,c.tint==='silver');
-    for (const c of p.trayCoins) coins.add(c.x,CABINET.trayFloor+c.z+p.H/2,c.y,0,c.rot,0,c.tint==='silver');
-    for (const c of p.basketCoins) coins.add(c.x+CABINET.basketOffsetX,c.z+p.H/2,c.y,0,c.rot,0,c.tint==='silver');
     for (const c of p.pickupCoins) {
       coins.add(c.x,CABINET.trayFloor+c.z+24*Math.sin(c.t*Math.PI),c.y+c.t*70,c.t,c.rot,0,c.tint==='silver');
     }
     coins.end();
-  }}
+
+    // 2) 静态硬币（币槽 + 收币筐）：仅当币数/结构变化或有币正在平铺滑落时才重建矩阵与上传 GPU！
+    let sliding = false;
+    for (let i = 0; i < p.trayCoins.length; i++) {
+      if (p.trayCoins[i].slide) { sliding = true; break; }
+    }
+    const staticKey = `${p.trayRevision}:${p.trayCoins.length}:${p.basketCoins.length}`;
+    if (sliding || staticKey !== this.lastStaticKey) {
+      this.lastStaticKey = staticKey;
+      const sc = this.staticCoins;
+      sc.begin(p.trayCoins.length + p.basketCoins.length);
+      for (const c of p.trayCoins) {
+        let { x, y, z } = c;
+        if (c.slide) {
+          const t = Math.min(1, (p.pusherTime - c.slide.start) / 0.32);
+          const blend = t * t * (3 - 2 * t);
+          x = T.MathUtils.lerp(c.slide.x, x, blend);
+          y = T.MathUtils.lerp(c.slide.y, y, blend);
+          z = T.MathUtils.lerp(c.slide.z, z, blend) + Math.sin(t * Math.PI) * p.H;
+          if (t >= 1) c.slide = null;
+        }
+        sc.add(x, CABINET.trayFloor + z + p.H / 2, y, 0, c.rot, 0, c.tint === 'silver');
+      }
+      for (const c of p.basketCoins) {
+        sc.add(c.x+CABINET.basketOffsetX, c.z+p.H/2, c.y, 0, c.rot, 0, c.tint==='silver');
+      }
+      sc.end();
+    }
+  }
+}
 
 export class MachineView {
   constructor(canvas, game) {
     this.canvas = canvas;
     this.game = game;
-    this.renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
-    this.renderer.shadowMap.enabled = true;
+    this.compact = matchMedia('(pointer: coarse), (any-pointer: coarse)').matches ||
+      /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    this.renderer = new T.WebGLRenderer({ canvas, antialias: !this.compact, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = !this.compact;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.scene = new T.Scene();
     this.scene.background = new T.Color(0x0c191c);
     this.scene.fog = new T.Fog(0x0c191c, 2600, 6800);
-    this.environment = studioReflections(this.renderer);
-    this.scene.environment = this.environment.texture;
-    this.scene.environmentIntensity = .75;
-    this.scene.add(new T.HemisphereLight(0xfff8e6, 0x7a9680, 1.5));
-    const key = new T.DirectionalLight(0xfff0da, 2.45);
+    if (!this.compact) {
+      this.environment = studioReflections(this.renderer);
+      this.scene.environment = this.environment.texture;
+      this.scene.environmentIntensity = .75;
+    }
+    this.scene.add(new T.HemisphereLight(0xfff8e6, this.compact ? 0x90ab96 : 0x7a9680, this.compact ? 2.15 : 1.5));
+    const key = new T.DirectionalLight(0xfff0da, this.compact ? 2.65 : 2.45);
     key.position.set(-460, 1180, 740);
     key.target.position.set(0, 120, 200);
-    key.castShadow = true;
+    key.castShadow = !this.compact;
     Object.assign(key.shadow.camera, { left: -740, right: 740, top: 1220, bottom: -1180, near: 10, far: 3600 });
     key.shadow.camera.updateProjectionMatrix();
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.bias = -.0004;
     key.shadow.normalBias = .7;
     this.scene.add(key, key.target);
-    const rim = new T.DirectionalLight(0xc2ebff, 1.35);
+    const rim = new T.DirectionalLight(0xc2ebff, this.compact ? 1.55 : 1.35);
     rim.position.set(520, 620, -180);
     this.scene.add(rim);
     const floor = new T.Mesh(new T.PlaneGeometry(12000, 12000), new T.MeshStandardMaterial({ color: 0x132629, roughness: .88 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = CABINET.pedestalBottom - 14;
-    floor.receiveShadow = true;
+    floor.receiveShadow = !this.compact;
     this.scene.add(floor);
 
-    this.unitViews = game.units.map(unit => new UnitView(this.scene, unit));
+    this.unitViews = game.units.map((unit, idx) => new UnitView(this.scene, unit, this.compact, idx));
     this.activeView = this.unitViews[Math.floor(this.unitViews.length / 2)];
     this.unitX = this.activeView.unit.x;
     this.camera = new T.PerspectiveCamera(34, 1, 5, 14000);
@@ -278,7 +358,9 @@ export class MachineView {
     this.resize = new ResizeObserver(() => {
       const {clientWidth: w, clientHeight: h} = canvas;
       if (!w || !h) return;
-      this.renderer.setSize(w, h, false);
+      // 减负后释放手机端高清渲染倍率（最高 1.65× DPR / 150 万像素），放大细节清晰锐利不发糊
+      const pixelRatio = this.compact ? Math.min(1.65, Math.sqrt(1500000 / (w * h))) : 1.75;
+      this.renderer.setDrawingBufferSize(w, h, Math.min(window.devicePixelRatio || 1, pixelRatio));
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.setCamera();
@@ -292,11 +374,14 @@ export class MachineView {
   setActiveUnit(index) {
     this.activeView = this.unitViews[index];
     this.unitX = this.activeView.unit.x;
+    this.activeView.lastDisplay = -Infinity;
+    this.activeView.lastRender = -Infinity;
   }
 
   /** 游戏厅漫游时三台机器全部可见；入座游玩时只显示当前这一台，画面与单机时完全一致 */
   setHallMode(isHall) {
     for (const uv of this.unitViews) uv.group.visible = isHall || uv === this.activeView;
+    if (this.compact) return;
     const key = this.key;
     if (isHall) {
       key.position.set(-460, 1280, 900);
@@ -463,9 +548,10 @@ export class MachineView {
     const inHall = !hall || !hall.playing;
     for (const uv of this.unitViews) {
       if (!inHall && uv !== this.activeView) continue;
-      // 入座的机台 30fps 刷新大屏；游戏厅里远处的机台屏幕低频刷新即可
-      const interval = (!inHall || uv === this.activeView) ? 1000 / 30 : 250;
-      uv.render(now, interval, uv === this.activeView && !inHall);
+      const displayInterval = inHall
+        ? (this.compact ? 600 : (uv !== this.activeView ? 250 : 1000 / 30))
+        : (this.compact ? 1000 / 18 : 1000 / 30);
+      uv.render(now, displayInterval, this.compact && inHall ? 120 : 0);
     }
     this.renderer.render(this.scene, inHall ? hall.camera : this.camera);
   }
