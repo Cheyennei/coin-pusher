@@ -80,7 +80,7 @@ test('fast rewards clear real pins at seated and background update rates', t => 
       }
     }
     assert.equal(landed.size, award);
-    assert.ok(issueTime > 0 && issueTime <= award / 10, 'sustain the fast payout');
+    assert.ok(issueTime > 0 && issueTime <= award / 7.2, 'sustain the fast payout');
     assert.equal(board.remainingRewardCoins(), 0);
   }
 });

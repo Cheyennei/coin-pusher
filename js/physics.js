@@ -15,8 +15,8 @@ import { World, Vec2, Circle, Box, Polygon } from '../vendor/planck-1.4.2/planck
 
 // Cabinet coordinates are in model units, Planck integrates in metres (positive Y down the board).
 const BOARD_SCALE = 30;
-// 奖励出币速度调为原速度的 0.9 倍（70ms / 0.9 ≈ 77.8ms），出口留足一枚币净空，连续均匀吐币。
-const PAYOUT_INTERVAL = 0.07 / 0.9;
+// 奖励出币速度在 0.9x 基础上再调为 0.8x（即原速度 0.72x，70ms / 0.72 ≈ 97.2ms），出口留足净空连续均匀吐币。
+const PAYOUT_INTERVAL = 0.07 / 0.72;
 const boardPoint = (x,y) => Vec2(x/BOARD_SCALE, y/BOARD_SCALE);
 
 function solidSegment(body, x1, y1, x2, y2, radius) {
@@ -379,7 +379,7 @@ export class BoardPhysics {
     const isRewardCoin = payoutDue;
     const mode = isRewardCoin ? 'reward' : this.feedQueue.shift();
     this.lastFeedWasReward = isRewardCoin;
-    const vx = -(isRewardCoin ? 504 : 390) + (Math.random() - 0.5) * 32;
+    const vx = -(isRewardCoin ? 403 : 390) + (Math.random() - 0.5) * 32;
     const spinJitter = (Math.random() - 0.5) * 14;
     const body = this.world.createDynamicBody({
       position: boardPoint(x,y), linearVelocity: boardPoint(vx,vx*slope),
@@ -418,7 +418,7 @@ export class BoardPhysics {
       coin.body.setGravityScale(1.45);
       return;
     }
-    const speed = 864;
+    const speed = 691;
     let vx, vy;
     if (dy < 0 && dx > bend) {
       const [x1,y1,x2,y2] = GUIDE_RAILS[1];
