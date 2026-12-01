@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="hall-server" content="" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=lobby1" />
+  <link rel="stylesheet" href="style.css?v=cloud1" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -74,6 +74,12 @@
               <span>💳 会员卡 <b id="hall-card">0</b></span>
             </div>
           </div>
+          <div class="cloud-switcher" id="cloud-switcher" hidden aria-label="云端三连机实时切换">
+            <button type="button" class="unit-tab" data-unit="0">1号·空闲</button>
+            <button type="button" class="unit-tab" data-unit="1">2号·空闲</button>
+            <button type="button" class="unit-tab" data-unit="2">3号·空闲</button>
+          </div>
+          <div class="announce-bar" id="announce-bar" aria-live="polite"></div>
           <div class="scene-toolbar">
             <span>上下拖移视野 · 左右拖转角 · 滚轮缩放</span>
             <button type="button" id="btn-overview">查看整机</button>
@@ -112,6 +118,12 @@
             </button>
           </div>
         </footer>
+
+        <!-- 围观模式底栏（替代投币操控台，防止误操作） -->
+        <div class="spectator-bar" id="spectator-bar" hidden>
+          <span class="spectator-label" id="spectator-label">👁️ 实时围观中</span>
+          <button type="button" class="spectator-return" id="btn-return-seat">🚶 退出围观回大厅</button>
+        </div>
       </div>
 
       <!-- 右侧状态 & 快速测试面板 -->
@@ -235,6 +247,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=mobile4"></script>
+  <script type="module" src="js/main.js?v=cloud1"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ export class HallNetwork {
     this.soloButton = document.getElementById('hall-solo');
     this.soloButton.onclick = () => this.enterSolo();
     this.ready = false;
+    this.cloud = false;
     this.pending = false;
     this.delay = 500;
     this.nextMove = 0;
@@ -34,7 +35,7 @@ export class HallNetwork {
   }
 
   connect() {
-    this.status.textContent = '正在连接公共大厅…';
+    this.status.textContent = '正在连接云端游戏厅…';
     let ws;
     try { ws = new WebSocket(endpoint()); } catch { this.retry(); return; }
     this.socket = ws;
@@ -43,29 +44,47 @@ export class HallNetwork {
     ws.onmessage = event => {
       if (ws !== this.socket) return;
       const msg = JSON.parse(event.data);
+      const h = this.hall;
+      const game = h.game;
       if (msg.type === 'welcome') {
         clearTimeout(timeout);
         this.ready = true;
+        this.cloud = Boolean(msg.cloud);
         this.pending = false;
         this.delay = 500;
         this.id = msg.self.id;
         this.token = msg.token;
         try { sessionStorage.setItem(storageKey, this.token); } catch {}
         this.soloButton.hidden = true;
-        const h = this.hall;
         h.player.position.set(msg.self.x, 0, msg.self.z);
         h.player.rotation.y = msg.self.yaw;
         h.world.avatar.setJacket(jacket(this.id));
+        if (typeof msg.cardCoins === 'number') {
+          h.cardCoins = msg.cardCoins;
+          h.updateWallet();
+        }
         this.lastPose = null;
+        if (this.cloud && Array.isArray(msg.machines)) {
+          game.applyCloudMachines(msg.machines, true);
+        }
         this.snapshot(msg.players);
         if (msg.self.seat !== null) h.sit(msg.self.seat);
+        game.updateCloudUI?.();
       } else if (msg.type === 'hall') {
         this.snapshot(msg.players);
+        game.updateCloudUI?.();
+      } else if (msg.type === 'cloud_tick') {
+        if (Array.isArray(msg.u)) game.applyCloudMachines(msg.u, false);
+        if (Array.isArray(msg.ann)) {
+          for (const item of msg.ann) game.showAnnouncement?.(item.text, item.unit);
+        }
       } else if (msg.type === 'seat') {
         this.pending = false;
-        if (msg.seat !== null && this.hall.mode === 'walking') this.hall.sit(msg.seat);
+        if (msg.seat !== null && h.mode === 'walking') h.sit(msg.seat);
+      } else if (msg.type === 'basket_drained') {
+        h.onCloudBasketDrained?.(msg.amount, msg.cardCoins);
       } else if (msg.type === 'correct') {
-        this.hall.player.position.set(msg.x, 0, msg.z);
+        h.player.position.set(msg.x, 0, msg.z);
         this.lastPose = null;
       }
     };
@@ -78,7 +97,7 @@ export class HallNetwork {
   }
 
   retry() {
-    this.status.textContent = '联机未连接 · 正在重试';
+    this.status.textContent = '云端未连接 · 正在重试';
     this.soloButton.hidden = false;
     this.retryTimer = setTimeout(() => this.connect(), this.delay);
     this.delay = Math.min(4000, this.delay * 2);
@@ -88,18 +107,20 @@ export class HallNetwork {
     clearTimeout(this.retryTimer);
     const ws = this.socket;
     this.socket = null;
-    this.ready = this.pending = false;
+    this.ready = this.pending = this.cloud = false;
     ws?.close();
     if (!this.solo && (this.hall.playing || this.hall.mode === 'sitting')) this.hall.standUp(false);
     for (const remote of this.remotes.values()) remote.avatar.root.removeFromParent();
     this.remotes.clear();
+    this.hall.game.updateCloudUI?.();
   }
 
   enterSolo() {
     this.stop();
     this.solo = true;
     this.soloButton.hidden = true;
-    this.status.textContent = '单人游戏';
+    this.status.textContent = '单人游戏（本地物理）';
+    this.hall.game.updateCloudUI?.();
   }
 
   snapshot(players) {
@@ -123,12 +144,14 @@ export class HallNetwork {
         this.remotes.delete(id);
       }
     }
-    const status = '游客 ' + this.id + ' · ' + players.filter(p => p.online).length + ' 人在线';
+    const onlineCount = players.filter(p => p.online).length;
+    const prefix = this.cloud ? '☁️ 云端实况 · ' : '';
+    const status = `${prefix}游客 ${this.id} · ${onlineCount} 人在线`;
     if (status !== this.status.textContent) this.status.textContent = status;
   }
 
   occupant(index) {
-    for (const {state} of this.remotes.values()) if (state.seat === index) return state;
+    for (const { state } of this.remotes.values()) if (state.seat === index) return state;
     return null;
   }
 
@@ -138,10 +161,26 @@ export class HallNetwork {
     return true;
   }
 
+  sendCmd(unit, action, payload = null) {
+    if (!this.cloud) return false;
+    const msg = payload ? { type: 'cmd', unit, action, payload } : { type: 'cmd', unit, action };
+    return this.send(msg);
+  }
+
+  sendWatch(unit) {
+    if (!this.cloud) return false;
+    return this.send({ type: 'watch', unit });
+  }
+
+  sendDrainBasket() {
+    if (!this.cloud) return false;
+    return this.send({ type: 'drain_basket' });
+  }
+
   move() {
-    const {position: {x, z}, rotation: {y: yaw}} = this.hall.player;
+    const { position: { x, z }, rotation: { y: yaw } } = this.hall.player;
     if (this.lastPose && this.lastPose.x === x && this.lastPose.z === z && this.lastPose.yaw === yaw) return;
-    const pose = {type: 'move', x, z, yaw};
+    const pose = { type: 'move', x, z, yaw };
     if (this.send(pose)) this.lastPose = pose;
   }
 
@@ -149,7 +188,7 @@ export class HallNetwork {
     if (this.solo) { this.hall.sit(index); return; }
     if (this.pending || !this.ready || this.occupant(index)) return;
     this.move();
-    this.pending = this.send({type: 'sit', seat: index});
+    this.pending = this.send({ type: 'sit', seat: index });
   }
 
   update(dt) {
@@ -158,20 +197,22 @@ export class HallNetwork {
       this.nextMove = 0.1;
       this.move();
     }
-    if (this.hall.playing) return;
-    const blend = 1 - Math.exp(-dt * 14);
     for (const remote of this.remotes.values()) {
-      const {avatar, state} = remote;
-      const root = avatar.root;
-      const dx = state.x - root.position.x, dz = state.z - root.position.z;
+      const target = remote.state;
+      const root = remote.avatar.root;
+      const dx = target.x - root.position.x, dz = target.z - root.position.z;
+      const moved = Math.hypot(dx, dz);
+      const blend = 1 - Math.exp(-dt * 12);
       root.position.x += dx * blend;
       root.position.z += dz * blend;
-      const angle = state.yaw - root.rotation.y;
-      root.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * blend;
-      const stride = Math.min(1, Math.hypot(dx, dz) / 60);
-      remote.phase += dt * 10 * stride;
-      remote.sit += ((state.seat === null ? 0 : 1) - remote.sit) * blend;
-      avatar.pose(Math.sin(remote.phase) * stride, remote.sit);
+      let turn = target.yaw - root.rotation.y;
+      while (turn > Math.PI) turn -= Math.PI * 2;
+      while (turn < -Math.PI) turn += Math.PI * 2;
+      root.rotation.y += turn * blend;
+      remote.sit += ((target.seat === null ? 0 : 1) - remote.sit) * blend;
+      if (moved > 3 && target.seat === null) remote.phase += dt * 10;
+      const stride = moved > 3 && target.seat === null ? Math.sin(remote.phase) : 0;
+      remote.avatar.pose(stride, remote.sit);
     }
   }
 }

@@ -1,7 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { CABINET, HALL } from './config.js?v=3d34';
 import { buildHall } from './hall-world.js?v=lobby1';
-import { HallNetwork } from './hall-network.js?v=lobby1';
+import { HallNetwork } from './hall-network.js?v=cloud1';
 import { audio } from './audio.js?v=3d34';
 
 const directions = {
@@ -19,6 +19,8 @@ export class ArcadeHall {
     this.player.position.set(-545,0,this.stoolDepth+980);
     this.camera = new T.PerspectiveCamera(48,1,8,14000);
     this.mode = 'walking';
+    this.seatIndex = null;
+    this.watchingIndex = null;
     this.keys = new Set();
     this.touch = new Map();
     this.walkPhase = 0;
@@ -93,17 +95,49 @@ export class ArcadeHall {
     document.querySelectorAll('#hall-pad .pressed').forEach(el => el.classList.remove('pressed'));
   }
 
-  /** 靠近哪个座位按 E 就直接坐下，不再弹确认框 */
+  /** 靠近空闲座位按 E 直接坐下；靠近已被他人占用的云端机台时按 E 直接进入实时围观 */
   sitNearest() {
     if (this.mode !== 'walking') return;
     const index = this.nearSeatIndex;
     if (index < 0) return;
     this.clearInput();
+    const occupant = this.network.occupant(index);
+    if (occupant && this.network.cloud) {
+      this.watchMachine(index);
+      return;
+    }
     this.network.requestSeat(index);
+  }
+
+  /** 从大厅直接进入实时围观（不占座位），或在已入座时临时切屏围观其他机台（保留原座位） */
+  watchMachine(index) {
+    if (index < 0 || index >= this.world.seats.length) return;
+    this.watchingIndex = index;
+    const targetSeat = this.world.seats[index];
+    this.mode = 'playing';
+    document.body.dataset.location = 'machine';
+    this.world.room.visible = false;
+    const view = this.game.view;
+    this.game.setActiveUnit(index);
+    view.setHallMode(false);
+    view.overview = false;
+    document.getElementById('btn-overview').textContent = '查看整机';
+    view.resetCamera();
+    view.yaw = targetSeat.position.x < 0 ? .06 : targetSeat.position.x > 0 ? -.06 : 0;
+    view.setCamera();
+    this.network.sendWatch(index);
+    this.game.updateCloudUI?.();
+  }
+
+  /** 围观模式下切换回自己已入座的机台 */
+  returnToMySeat() {
+    if (this.seatIndex === null) return;
+    this.watchMachine(this.seatIndex);
   }
 
   sit(index) {
     this.seatIndex = index;
+    this.watchingIndex = index;
     this.seat = this.world.seats[index];
     this.sitFrom = this.player.position.clone();
     this.sitTime = 0;
@@ -114,6 +148,7 @@ export class ArcadeHall {
 
   startPlaying() {
     this.mode = 'playing';
+    this.watchingIndex = this.seatIndex;
     document.body.dataset.location = 'machine';
     this.world.room.visible = false;
     const view = this.game.view;
@@ -125,12 +160,17 @@ export class ArcadeHall {
     // 按座位位于左侧还是右侧给视角一点点侧向偏角，让机台看起来正对自己
     view.yaw = this.seat.position.x < 0 ? .06 : this.seat.position.x > 0 ? -.06 : 0;
     view.setCamera();
+    this.game.updateCloudUI?.();
     document.getElementById('btn-leave-seat').focus({preventScroll:true});
   }
 
   standUp(notify = true) {
     if (!this.playing && this.mode !== 'sitting') return;
-    if (notify) this.network.send({type: 'stand'});
+    const hadSeat = this.seatIndex !== null;
+    if (notify) {
+      if (hadSeat) this.network.send({type: 'stand'});
+      else this.network.sendWatch(null);
+    }
     const game = this.game;
     game.autoDrop = false;
     game.burstQueue = 0;
@@ -139,14 +179,20 @@ export class ArcadeHall {
     game.view.cancelGesture();
     this.clearInput();
     this.mode = 'walking';
+    this.watchingIndex = null;
+    if (hadSeat && this.seat) {
+      this.player.position.set(this.seat.position.x,0,this.stoolDepth+240);
+      this.unstickFromSeats();
+      this.player.rotation.y = Math.PI;
+    }
+    this.seatIndex = null;
     game.syncJamPanel();
-    this.player.position.set(this.seat.position.x,0,this.stoolDepth+240);
-    this.unstickFromSeats();
-    this.player.rotation.y = Math.PI;
     this.world.avatar.pose(0,0);
     this.world.room.visible = true;
     game.view.setHallMode(true);
     document.body.dataset.location = 'hall';
+    delete document.body.dataset.spectating;
+    game.updateCloudUI?.();
     this.updateCamera();
     window.scrollTo(0,0);
     game.canvas.focus({preventScroll:true});
@@ -269,9 +315,31 @@ export class ArcadeHall {
 
   startDeposit() {
     if (this.depositing) return;
+    if (this.network.cloud) {
+      if (this.basketCount() <= 0) return;
+      this.depositAllBtn.disabled = true;
+      this.depositAllBtn.textContent = '正在提交云端数币…';
+      this.network.sendDrainBasket();
+      return;
+    }
     const coins = this.drainBaskets();
     if (coins <= 0) return;
-    this.depositing = { total: coins, counted: 0, timer: 0 };
+    this._beginDepositAnim(coins, null);
+  }
+
+  onCloudBasketDrained(amount, serverCardCoins) {
+    if (amount <= 0) {
+      this.depositAllBtn.disabled = false;
+      this.depositAllBtn.textContent = '🧺 收币筐是空的';
+      this.cardCoins = serverCardCoins;
+      this.updateWallet();
+      return;
+    }
+    this._beginDepositAnim(amount, serverCardCoins);
+  }
+
+  _beginDepositAnim(coins, finalCardCoins) {
+    this.depositing = { total: coins, counted: 0, timer: 0, finalCardCoins };
     this.depositAllBtn.disabled = true;
     this.depositAllBtn.textContent = '旋转数币中…';
     this.depositTipEl.textContent = '转盘正在逐枚清点硬币…';
@@ -311,7 +379,9 @@ export class ArcadeHall {
     }
     if (kiosk && changed) this.paintKioskScreen(kiosk, d);
     if (d.counted >= d.total) {
-      this.cardCoins += d.total;
+      this.cardCoins = d.finalCardCoins !== null && d.finalCardCoins !== undefined
+        ? d.finalCardCoins
+        : (this.cardCoins + d.total);
       if (this.depositDialog.open) {
         this.depositCardEl.textContent = this.cardCoins;
         this.depositTipEl.textContent = `✅ 已存入 ${d.total} 枚到会员卡`;
@@ -396,7 +466,9 @@ export class ArcadeHall {
       this.world.avatar.pose(this.stride,0);
       const near=this.nearSeatIndex;
       const occupant = this.network.occupant(near);
-      this.interact.disabled = Boolean(occupant || this.network.pending || (!this.network.ready && !this.network.solo));
+      const canWatch = Boolean(occupant && this.network.cloud);
+      this.interact.disabled = Boolean((occupant && !canWatch) || this.network.pending || (!this.network.ready && !this.network.solo));
+      this.interact.innerHTML = canWatch ? '👁️ 围观 <kbd>E</kbd>' : '坐下 <kbd>E</kbd>';
       const atKiosk=this.nearDeposit && this.basketCount()>0;
       if (this.interact.hidden===(near>=0)) this.interact.hidden=near<0;
       if (this.depositBtn) {
@@ -404,9 +476,9 @@ export class ArcadeHall {
         if (atKiosk) this.interact.hidden=true;
       }
       const prompt = atKiosk ? `存币机 · 收币筐 ${this.basketCount()} 枚，按 E 投币入卡`
-        : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 使用中' : ' 重连中'}`
+        : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 游玩中（可点击围观实时实况）' : ' 重连中'}`
         : this.network.pending ? '正在确认座位…'
-        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机前的座位，或到存币机投币入卡';
+        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机前的座位坐下或围观，或到存币机投币入卡';
       if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
       this.updateWallet();
     }

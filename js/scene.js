@@ -549,9 +549,9 @@ export class MachineView {
     for (const uv of this.unitViews) {
       if (!inHall && uv !== this.activeView) continue;
       const displayInterval = inHall
-        ? (this.compact ? 600 : (uv !== this.activeView ? 250 : 1000 / 30))
-        : (this.compact ? 1000 / 18 : 1000 / 30);
-      uv.render(now, displayInterval, this.compact && inHall ? 120 : 0);
+        ? (this.compact ? 400 : (uv !== this.activeView ? 200 : 1000 / 30))
+        : (this.compact ? 1000 / 20 : 1000 / 30);
+      uv.render(now, displayInterval, this.compact && inHall ? 66 : 0);
     }
     this.renderer.render(this.scene, inHall ? hall.camera : this.camera);
   }

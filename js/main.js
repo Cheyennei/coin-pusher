@@ -1,6 +1,6 @@
-import { ArcadeHall } from './hall.js?v=lobby1';
+import { ArcadeHall } from './hall.js?v=cloud1';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX } from './config.js?v=3d34';
-import { MachineView } from './scene.js?v=mobile3';
+import { MachineView } from './scene.js?v=cloud1';
 import { audio } from './audio.js?v=3d34';
 import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=mobile4';
 import { CenterScreen } from './screen.js?v=3d34';
@@ -27,6 +27,8 @@ class MachineUnit {
     this.jackpots = { JP1: 535, JP2: 1022, JP3: 3270, ALL: 3659 };
     this.bgTick = 0;
     this.idleAfterSeat = Infinity;
+    this.cloudRewardActive = false;
+    this._cloudTarget = null;
 
     this.effects = new EffectsLayer();
 
@@ -136,6 +138,184 @@ class MachineUnit {
     this.pusher.update(dt, compact);
     this.effects.update(dt);
   }
+
+  /** 应用来自云端权威服务端的实时差量/全量快照 */
+  applyCloudSnapshot(snap, isFull = false) {
+    const b = this.board;
+    const p = this.pusher;
+    const sc = this.screen;
+
+    if (snap.dyn) {
+      const { s, bc, pc, ic, fc, uc } = snap.dyn;
+      const wiperAngle = s[0] / 1000;
+      const wiperLocked = Boolean(s[1]);
+      const spinX = s[2] / 10;
+      const spinFlash = s[3] / 100;
+      const ledPhase = s[4] / 100;
+      const pusherY = s[5] / 10;
+      const pusherTime = s[6] / 100;
+
+      const lockChanged = b.wiperLocked !== wiperLocked;
+      b.wiperLocked = wiperLocked;
+      b.spinFlash = spinFlash;
+      b.ledPhase = ledPhase;
+      p.pusherTime = pusherTime;
+      if (isFull || !this._cloudTarget) {
+        b.wiperAngle = wiperAngle;
+        b.spinX = spinX;
+        p.pusherY = pusherY;
+      }
+      this._cloudTarget = { wiperAngle, spinX, pusherY };
+      if (lockChanged && this.isActive) this.game.syncWiperButton();
+
+      const nextBc = new Array(bc.length / 4);
+      for (let i = 0, k = 0; i < bc.length; i += 4, k++) {
+        nextBc[k] = { x: bc[i] / 10, y: bc[i + 1] / 10, rot: bc[i + 2] / 100, isFreeStacker: bc[i + 3] === 1 };
+      }
+      b.coins = nextBc;
+
+      const nextPc = new Array(pc.length / 8);
+      for (let i = 0, k = 0; i < pc.length; i += 8, k++) {
+        nextPc[k] = {
+          x: pc[i] / 10, y: pc[i + 1] / 10, z: pc[i + 2] / 10,
+          rot: pc[i + 3] / 100, tiltY: pc[i + 4] / 100,
+          entryHeight: pc[i + 5] / 10, clearance: pc[i + 6] / 10,
+          tint: pc[i + 7] === 1 ? 'silver' : 'gold',
+        };
+      }
+      p.coins = nextPc;
+
+      const nextIc = new Array(ic.length / 6);
+      for (let i = 0, k = 0; i < ic.length; i += 6, k++) {
+        nextIc[k] = {
+          x: ic[i] / 10, y: ic[i + 1] / 10, z: ic[i + 2] / 10,
+          tiltX: ic[i + 3] / 100, rot: ic[i + 4] / 100, tiltY: 0,
+          tint: ic[i + 5] === 1 ? 'silver' : 'gold',
+        };
+      }
+      p.intakeCoins = nextIc;
+
+      const nextFc = new Array(fc.length / 6);
+      for (let i = 0, k = 0; i < fc.length; i += 6, k++) {
+        nextFc[k] = {
+          x: fc[i] / 10, y: fc[i + 1] / 10, z: fc[i + 2] / 10,
+          tiltX: fc[i + 3] / 100, rot: fc[i + 4] / 100, tiltY: 0,
+          tint: fc[i + 5] === 1 ? 'silver' : 'gold',
+        };
+      }
+      p.fallingCoins = nextFc;
+
+      const nextUc = new Array(uc.length / 6);
+      for (let i = 0, k = 0; i < uc.length; i += 6, k++) {
+        nextUc[k] = {
+          x: uc[i] / 10, y: uc[i + 1] / 10, z: uc[i + 2] / 10,
+          t: uc[i + 3] / 100, rot: uc[i + 4] / 100,
+          tint: uc[i + 5] === 1 ? 'silver' : 'gold',
+        };
+      }
+      p.pickupCoins = nextUc;
+    }
+
+    if (snap.meta) {
+      const m = snap.meta;
+      for (let i = 0; i < 8; i++) this.pools[i] = m.pools[i];
+      this.jackpots.JP1 = m.jp[0];
+      this.jackpots.JP2 = m.jp[1];
+      this.jackpots.JP3 = m.jp[2];
+      this.jackpots.ALL = m.jp[3];
+
+      const st = m.st;
+      this.totalInserted = st[0];
+      this.totalCollected = st[1];
+      this.totalRewarded = st[2];
+      this.totalSideLost = st[3];
+      this.spinQueue = st[4];
+      b.payoutQueue = st[5];
+      p.dispenserQueue = st[6];
+      const jamChanged = p.outletJammed !== Boolean(st[7]);
+      p.outletJammed = Boolean(st[7]);
+      this.cloudRewardActive = Boolean(st[8]);
+      if (jamChanged && this.isActive) this.game.syncJamPanel();
+
+      if (m.bd) {
+        b.litSlots = m.bd.lit;
+        b.litHoles = new Set(m.bd.lit);
+        b.allHolesActive = Boolean(m.bd.all);
+        b.currentOutSymbols = m.bd.out;
+        b.outDangerHoles = new Set(m.bd.out);
+        for (let i = 0; i < 8; i++) b.holeFlash[i] = (m.bd.hf[i] || 0) / 100;
+      }
+
+      if (m.sc) {
+        const s = m.sc;
+        const modeChanged = sc.mode !== s.m;
+        sc.mode = s.m;
+        sc.grid = s.g;
+        sc.displayGrid = s.dg;
+        sc.spinning = Boolean(s.sp);
+        sc.spinElapsed = s.se / 100;
+        sc.colStopped = s.cs.map((v) => Boolean(v));
+        sc.reelPos = s.rp.map((v) => v / 100);
+        sc.reelTarget = s.rt;
+        sc.reelBounce = s.rb.map((v) => v / 100);
+        if (s.rs) sc.reelStrips = s.rs;
+        sc.lastWinAmount = s.lw;
+        sc.winningLines = s.wl;
+        sc.pendingReward = s.pr ? { timer: 1 } : null;
+        sc.banner = s.bn;
+        if (s.mr) sc.mary = s.mr;
+        if (s.sk) sc.stacker = s.sk;
+        sc.animTime = s.at / 100;
+        if (modeChanged && this.isActive) this.game.updateModeUI(sc.mode);
+      }
+    }
+
+    if (snap.tray) {
+      const d = snap.tray.d;
+      const arr = new Array(d.length / 5);
+      for (let i = 0, k = 0; i < d.length; i += 5, k++) {
+        arr[k] = { x: d[i] / 10, y: d[i + 1] / 10, z: d[i + 2] / 10, rot: d[i + 3] / 100, tint: d[i + 4] === 1 ? 'silver' : 'gold' };
+      }
+      p.trayCoins = arr;
+      p.trayRevision = snap.tray.rev;
+    }
+
+    if (snap.basket) {
+      const d = snap.basket.d;
+      const arr = new Array(d.length / 5);
+      for (let i = 0, k = 0; i < d.length; i += 5, k++) {
+        arr[k] = { x: d[i] / 10, y: d[i + 1] / 10, z: d[i + 2] / 10, rot: d[i + 3] / 100, tint: d[i + 4] === 1 ? 'silver' : 'gold' };
+      }
+      p.basketCoins = arr;
+      if (this.game.hall) this.game.hall.updateWallet();
+    }
+
+    if (Array.isArray(snap.ev)) {
+      const viewing = this.isActive;
+      for (const ev of snap.ev) {
+        if (ev.t === 'fx') {
+          if (ev.k === 'b') this.effects.burst(ev.x / 10, ev.y / 10, ev.c, ev.n);
+          else if (ev.k === 't') this.effects.floatText(ev.x / 10, ev.y / 10, ev.s, ev.c, ev.z);
+        } else if (ev.t === 'toast' && viewing) {
+          this.game.showToast(ev.s);
+        } else if (ev.t === 'sfx' && viewing) {
+          this.game.playCloudSfx(ev.n, ev.a);
+        }
+      }
+    }
+  }
+
+  /** 云端 20Hz 快照之间的 60FPS 平滑插值（手机端不跑物理，极其省电顺滑） */
+  interpolateCloud(dt) {
+    if (this._cloudTarget) {
+      const k = 1 - Math.exp(-dt * 22);
+      this.board.wiperAngle += (this._cloudTarget.wiperAngle - this.board.wiperAngle) * k;
+      this.board.spinX += (this._cloudTarget.spinX - this.board.spinX) * k;
+      this.pusher.pusherY += (this._cloudTarget.pusherY - this.pusher.pusherY) * k;
+    }
+    this.screen.animTime += dt;
+    this.effects.update(dt);
+  }
 }
 
 class CoinPusherGame {
@@ -163,7 +343,119 @@ class CoinPusherGame {
     requestAnimationFrame((t) => this.loop(t));
   }
 
-  /** 入座后切换到对应机台：HUD、模式提示、雨刷按钮、3D 视图都跟随该机台 */
+  /** 是否处于纯云端权威联机模式 */
+  get cloudMode() {
+    return Boolean(this.hall?.network?.cloud);
+  }
+
+  /** 是否处于围观模式（机台视角但当前看的不是自己入座的机台） */
+  get isSpectating() {
+    if (!this.hall?.playing) return false;
+    return this.hall.seatIndex === null || this.active.index !== this.hall.seatIndex;
+  }
+
+  /** 将云端下发的 3 台机快照同步到本地 3D 视图模型 */
+  applyCloudMachines(list, isFull = false) {
+    for (const snap of list) {
+      const unit = this.units[snap.i];
+      if (unit) unit.applyCloudSnapshot(snap, isFull);
+    }
+  }
+
+  /** 播放来自云端事件的本地音效 */
+  playCloudSfx(name, arg) {
+    switch (name) {
+      case 'drop': audio.playDrop(); break;
+      case 'payout': audio.playPayoutEject(); break;
+      case 'spin': audio.playBonusSpin(); break;
+      case 'score': audio.playHoleScore(); break;
+      case 'win': audio.playWin(); break;
+      case 'jackpot': audio.playJackpot(); break;
+      case 'mary_out': audio.playMaryOut(); break;
+      case 'collect': audio.playCoinCollected(); break;
+      case 'reel_stop': audio.playReelStop(arg || 0); break;
+      case 'mary_tick': audio.playMaryTick(); break;
+      case 'stack_add': audio.playStackAdd(arg || 1); break;
+    }
+  }
+
+  /** 全厅大奖实时播报条（可点击直接切过去围观爆奖机台！） */
+  showAnnouncement(text, unitIndex) {
+    const bar = document.getElementById('announce-bar');
+    if (!bar) {
+      this.showToast(text);
+      return;
+    }
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'announce-pill';
+    item.textContent = `${text}（点击围观）`;
+    item.onclick = () => {
+      if (this.cloudMode && Number.isInteger(unitIndex)) {
+        this.hall.watchMachine(unitIndex);
+      }
+      item.remove();
+    };
+    bar.appendChild(item);
+    setTimeout(() => item.remove(), 5500);
+  }
+
+  /** 刷新顶部「1号 / 2号 / 3号」实时云端看台切换条与围观状态栏 */
+  updateCloudUI() {
+    const switcher = document.getElementById('cloud-switcher');
+    const spectBar = document.getElementById('spectator-bar');
+    const leaveBtn = document.getElementById('btn-leave-seat');
+    const spectating = this.isSpectating;
+    if (spectating) document.body.dataset.spectating = '1';
+    else delete document.body.dataset.spectating;
+
+    if (leaveBtn) {
+      leaveBtn.textContent = this.hall?.seatIndex !== null ? '起身离座' : '退出围观';
+    }
+
+    if (switcher) {
+      switcher.hidden = !this.cloudMode;
+      if (this.cloudMode) {
+        const net = this.hall.network;
+        const mySeat = this.hall.seatIndex;
+        const buttons = switcher.querySelectorAll('.unit-tab');
+        buttons.forEach((btn, idx) => {
+          const u = this.units[idx];
+          const isMine = mySeat === idx;
+          const occ = net.occupant(idx);
+          const hot = u.cloudRewardActive || u.board.payoutQueue > 0 || u.screen.mode !== 'slot';
+          const who = isMine ? '我' : occ ? `游客${occ.id}` : '空闲';
+          const viewing = this.hall.playing && this.active.index === idx;
+          btn.classList.toggle('viewing', viewing);
+          btn.classList.toggle('mine', isMine);
+          btn.classList.toggle('occupied', Boolean(occ));
+          btn.classList.toggle('hot', hot);
+          btn.textContent = `${idx + 1}号·${who}${hot ? '🔥' : ''}`;
+        });
+      }
+    }
+
+    if (spectBar) {
+      spectBar.hidden = !spectating;
+      if (spectating) {
+        const idx = this.active.index;
+        const occ = this.hall.network.occupant(idx);
+        const label = document.getElementById('spectator-label');
+        const returnBtn = document.getElementById('btn-return-seat');
+        if (label) {
+          label.textContent = occ
+            ? `👁️ 实时围观 · ${idx + 1} 号机（游客 ${occ.id} 游玩中）`
+            : `👁️ 实时围观 · ${idx + 1} 号机（空闲）`;
+        }
+        if (returnBtn) {
+          const hasSeat = this.hall.seatIndex !== null;
+          returnBtn.textContent = hasSeat ? `🎮 回到我的 ${this.hall.seatIndex + 1} 号机` : '🚶 退出围观回大厅';
+        }
+      }
+    }
+  }
+
+  /** 入座或围观后切换到对应机台：HUD、模式提示、雨刷按钮、3D 视图都跟随该机台 */
   setActiveUnit(index) {
     this.active = this.units[index];
     this.collecting = false;
@@ -177,6 +469,7 @@ class CoinPusherGame {
     this.syncWiperButton();
     this.syncJamPanel();
     this.view.setActiveUnit(index);
+    this.updateCloudUI();
   }
 
   syncWiperButton() {
@@ -192,6 +485,11 @@ class CoinPusherGame {
   }
 
   toggleWiper() {
+    if (this.isSpectating) return;
+    if (this.cloudMode) {
+      this.hall.network.sendCmd(this.active.index, 'wiper');
+      return;
+    }
     const locked = this.board.toggleWiperLock();
     this.syncWiperButton();
     this.showToast(locked ? '🔒 雨刷已固定在当前角度' : '↔ 雨刷已恢复左右摇摆');
@@ -199,7 +497,7 @@ class CoinPusherGame {
 
   syncJamPanel() {
     const panel = document.getElementById('jam-panel');
-    panel.hidden = !this.hall.playing;
+    panel.hidden = !this.hall.playing || this.isSpectating;
     if (panel.hidden) {
       this.collecting = false;
       this.collectTimer = 0;
@@ -224,7 +522,7 @@ class CoinPusherGame {
 
   /** 开始/停止自动收币：每 0.06 秒把币槽顶上的币捡进筐 */
   toggleCollect() {
-    if (!this.hall.playing) return;
+    if (!this.hall.playing || this.isSpectating) return;
     this.collecting = !this.collecting;
     this.collectTimer = 0;
     this.showToast(this.collecting ? '🧺 正在把币槽里的币收进收币筐…' : '🧺 已停止收币');
@@ -232,7 +530,7 @@ class CoinPusherGame {
   }
 
   updateCollect(dt) {
-    if (!this.collecting) return;
+    if (!this.collecting || this.isSpectating) return;
     const p = this.pusher;
     this.collectTimer += dt;
     const step = 0.06;
@@ -245,8 +543,12 @@ class CoinPusherGame {
         this.syncJamPanel();
         break;
       }
-      p.collectTrayToBasket(3);
-      audio.playCoinCollected();
+      if (this.cloudMode) {
+        this.hall.network.sendCmd(this.active.index, 'collect', { count: 3 });
+      } else {
+        p.collectTrayToBasket(3);
+        audio.playCoinCollected();
+      }
     }
     this.syncJamPanel();
   }
@@ -279,6 +581,11 @@ class CoinPusherGame {
     });
 
     btnRefill.addEventListener('click', () => {
+      if (this.isSpectating) return;
+      if (this.cloudMode) {
+        this.hall.network.sendCmd(this.active.index, 'refill');
+        return;
+      }
       if (this.pusher.trayCount > 1500) {
         this.showToast('币槽已经堆满了，没法再补币');
         return;
@@ -287,6 +594,19 @@ class CoinPusherGame {
       this.pusher.seedInitialTrayCoins(100);
       this.showToast('🪙 已向硬币槽补充 100 枚代币！');
       audio.playWin();
+    });
+
+    // 顶部 1/2/3 号机云端实时看台切换条
+    document.querySelectorAll('#cloud-switcher .unit-tab').forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        if (!this.cloudMode) return;
+        this.hall.watchMachine(idx);
+      });
+    });
+
+    document.getElementById('btn-return-seat')?.addEventListener('click', () => {
+      if (this.hall.seatIndex !== null) this.hall.returnToMySeat();
+      else this.hall.standUp();
     });
 
     btnSound.addEventListener('click', () => {
@@ -307,6 +627,11 @@ class CoinPusherGame {
     const btnResetStats = document.getElementById('btn-reset-stats');
     if (btnResetStats) {
       btnResetStats.addEventListener('click', () => {
+        if (this.isSpectating) return;
+        if (this.cloudMode) {
+          this.hall.network.sendCmd(this.active.index, 'reset_stats');
+          return;
+        }
         this.totalInserted = 0;
         this.totalCollected = 0;
         this.totalRewarded = 0;
@@ -335,6 +660,14 @@ class CoinPusherGame {
   }
 
   handleDebugAction(act) {
+    if (this.isSpectating) {
+      this.showToast('当前为围观模式，无法操作他人的机台');
+      return;
+    }
+    if (this.cloudMode) {
+      this.hall.network.sendCmd(this.active.index, 'debug', { act });
+      return;
+    }
     if (act === 'boost-pools') {
       for (let i = 0; i < 8; i++) {
         this.pools[i] = Math.min(POOL_MAX, this.pools[i] + 20);
@@ -397,7 +730,18 @@ class CoinPusherGame {
   }
 
   tryDropCoin() {
-    if (!this.hall.playing) return;
+    if (!this.hall.playing || this.isSpectating) return;
+    if (this.cloudMode) {
+      if (this.screen.mode !== 'stacker' && this.pusher.trayCount <= 0) {
+        this.showToast('硬币槽已空！点击左下角「+100 补币」补充硬币槽');
+        this.autoDrop = false;
+        document.getElementById('btn-auto').classList.remove('active');
+        document.getElementById('auto-status').textContent = '关闭';
+        return;
+      }
+      this.hall.network.sendCmd(this.active.index, 'drop');
+      return;
+    }
     if (this.screen.mode === 'stacker') {
       if (this.screen.consumeStackerCoin()) {
         this.board.spawnCoin('stacker');
@@ -500,7 +844,7 @@ class CoinPusherGame {
   update(dt) {
     this.hall.update(dt);
     const playing = this.hall.playing;
-    if (playing) {
+    if (playing && !this.isSpectating) {
       this.updateCollect(dt);
       if (this.burstQueue > 0) {
         this.burstTimer += dt;
@@ -521,7 +865,15 @@ class CoinPusherGame {
       }
     }
 
-    // 三台机器各自独立运行：当前入座的机器全速，其余机器在后台隔帧运行并静音
+    // 纯云端模式：所有物理与中奖由阿里云服务器权威计算，本地仅做 60FPS 平滑插值与特效渲染（手机几乎零 CPU 占用！）
+    if (this.cloudMode) {
+      for (const unit of this.units) {
+        unit.interpolateCloud(dt);
+      }
+      return;
+    }
+
+    // 单机模式：三台机器各自独立在本地运行物理
     const compact = this.view.compact;
     for (const unit of this.units) {
       const isActive = playing && unit === this.active;
@@ -554,8 +906,9 @@ class CoinPusherGame {
       this.update(step);
       this.accumulator -= step;
     }
-    if (this.hall.playing && now >= this.nextHUDUpdate) {
-      this.updateHUD();
+    if (now >= this.nextHUDUpdate) {
+      if (this.hall.playing) this.updateHUD();
+      if (this.cloudMode) this.updateCloudUI();
       this.nextHUDUpdate = now + 100;
     }
     this.view.render();
