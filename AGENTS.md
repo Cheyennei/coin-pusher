@@ -19,9 +19,10 @@
 | 项目 | 地址 / 配置 | 说明 |
 | --- | --- | --- |
 | **阿里云公网地址** | `http://121.41.208.184/`（WS：`ws://121.41.208.184/ws`） | Ubuntu + Nginx 监听 `80` 端口对外提供页面、资源与 `/ws` |
-| **阿里云私网（内网）地址** | `（待补充：当前仓库未记录 ECS VPC 私网 IP，如 172.x.x.x / 10.x.x.x，请填入此处）` | 阿里云同 VPC 内网通信/SSH 跳板用 |
+| **阿里云私网（内网）地址** | `172.31.82.69` | 阿里云 ECS VPC 内网 IP（同 VPC 内网通信/SSH 跳板用） |
+| **本机免密 SSH 别名** | `ssh aliyun-coin`（`root@121.41.208.184`，密钥 `~/.ssh/id_ed25519`） | 已配置在 `C:\Users\LOYAL\.ssh\config`，可直接自动化发版 |
 | **服务器本机后端监听** | `http://127.0.0.1:8766` | `server/hall.py` 仅监听本机回环，由 Nginx 反代 |
-| **服务器部署目录** | `/opt/coin-pusher/current` | Python 虚拟环境位于 `/opt/coin-pusher/venv` |
+| **服务器部署目录** | `/opt/coin-pusher/current` → `/opt/coin-pusher/releases/<commit>` | 原子软链发布；Python 虚拟环境位于 `/opt/coin-pusher/venv` |
 | **systemd 服务配置** | `server/deploy/coin-pusher.service` | 安装至 `/etc/systemd/system/`，`systemctl enable --now coin-pusher` |
 | **Nginx 反代配置** | `server/deploy/nginx.conf` | 将 `/` 与 `/ws`（含 WebSocket Upgrade）反代至 `127.0.0.1:8766` |
 | **GitHub Pages 默认联机** | `wss://121.41.208.184/ws`（可在 `index.html` 的 `<meta name="hall-server">` 配置域名） | 后端默认允许 `https://cheyennei.github.io`，其他来源通过环境变量 `HALL_ORIGINS` 添加 |
