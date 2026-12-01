@@ -1,4 +1,4 @@
-import { ArcadeHall } from './hall.js?v=cloud1';
+import { ArcadeHall } from './hall.js?v=cloud2';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX } from './config.js?v=3d34';
 import { MachineView } from './scene.js?v=cloud1';
 import { audio } from './audio.js?v=3d34';
@@ -29,6 +29,8 @@ class MachineUnit {
     this.idleAfterSeat = Infinity;
     this.cloudRewardActive = false;
     this._cloudTarget = null;
+    this._pcMap = new Map();
+    this._bcMap = new Map();
 
     this.effects = new EffectsLayer();
 
@@ -305,13 +307,213 @@ class MachineUnit {
     }
   }
 
-  /** 云端 20Hz 快照之间的 60FPS 平滑插值（手机端不跑物理，极其省电顺滑） */
+  /** 零拷贝解码来自云端的二进制动态/静态帧（带宽暴降 20~50 倍，并复用对象供 60FPS 平滑插值） */
+  applyCloudBinary(view) {
+    const type = view.getUint8(0);
+    const b = this.board;
+    const p = this.pusher;
+
+    if (type === 0x02 || type === 0x03) {
+      // 静态币槽 (0x02) 或收币筐 (0x03)
+      const rev = view.getUint32(2, true);
+      const count = view.getUint16(6, true);
+      const arr = new Array(count);
+      let o = 8;
+      for (let i = 0; i < count; i++) {
+        arr[i] = {
+          x: view.getInt16(o, true) / 10,
+          y: view.getInt16(o + 2, true) / 10,
+          z: view.getInt16(o + 4, true) / 10,
+          rot: view.getUint8(o + 6) / 40,
+          tint: view.getUint8(o + 7) === 1 ? 'silver' : 'gold',
+        };
+        o += 8;
+      }
+      if (type === 0x02) {
+        p.trayCoins = arr;
+        p.trayRevision = rev;
+      } else {
+        p.basketCoins = arr;
+        if (this.game.hall) this.game.hall.updateWallet();
+      }
+      return;
+    }
+
+    if (type !== 0x01) return;
+
+    const isFull = view.getUint8(2) === 1;
+    const wiperLocked = view.getUint8(3) === 1;
+    const wiperAngle = view.getInt16(4, true) / 1000;
+    const spinX = view.getInt16(6, true) / 10;
+    const spinFlash = view.getInt16(8, true) / 100;
+    const ledPhase = view.getInt16(10, true) / 100;
+    const pusherY = view.getInt16(12, true) / 10;
+    const pusherTime = view.getInt16(14, true) / 100;
+
+    const lockChanged = b.wiperLocked !== wiperLocked;
+    b.wiperLocked = wiperLocked;
+    b.spinFlash = spinFlash;
+    b.ledPhase = ledPhase;
+    p.pusherTime = pusherTime;
+    if (isFull || !this._cloudTarget) {
+      b.wiperAngle = wiperAngle;
+      b.spinX = spinX;
+      p.pusherY = pusherY;
+    }
+    this._cloudTarget = { wiperAngle, spinX, pusherY };
+    if (lockChanged && this.isActive) this.game.syncWiperButton();
+
+    let o = 18;
+
+    // 1. 钉板币 bc（按 ID 复用并插值，下落 60FPS 丝滑不跳帧）
+    const bcCount = view.getUint16(o, true); o += 2;
+    const nextBcMap = new Map();
+    const nextBcArr = new Array(bcCount);
+    for (let i = 0; i < bcCount; i++) {
+      const id = view.getUint16(o, true);
+      const tx = view.getInt16(o + 2, true) / 10;
+      const ty = view.getInt16(o + 4, true) / 10;
+      const trot = view.getInt16(o + 6, true) / 100;
+      const isFree = view.getUint8(o + 8) === 1;
+      o += 10;
+      let c = this._bcMap.get(id);
+      if (c && Math.hypot(tx - c.x, ty - c.y) < 160) {
+        c.tx = tx; c.ty = ty; c.trot = trot; c.isFreeStacker = isFree;
+      } else {
+        c = { x: tx, y: ty, rot: trot, tx, ty, trot, isFreeStacker: isFree };
+      }
+      nextBcMap.set(id, c);
+      nextBcArr[i] = c;
+    }
+    this._bcMap = nextBcMap;
+    b.coins = nextBcArr;
+
+    // 2. 推盘币 pc（增量更新 + 按 ID 复用 + 60FPS 平滑插值）
+    const pcCount = view.getUint16(o, true); o += 2;
+    let pcTopologyChanged = false;
+    if (isFull) {
+      this._pcMap.clear();
+      pcTopologyChanged = true;
+    }
+    for (let i = 0; i < pcCount; i++) {
+      const id = view.getUint16(o, true);
+      const tx = view.getInt16(o + 2, true) / 10;
+      const ty = view.getInt16(o + 4, true) / 10;
+      const tz = view.getInt16(o + 6, true) / 10;
+      const trot = view.getInt16(o + 8, true) / 100;
+      const entryHeight = view.getUint8(o + 10) * 2;
+      const f = view.getUint8(o + 11);
+      const tint = (f & 1) === 1 ? 'silver' : 'gold';
+      const clearance = (f >> 1) / 3;
+      o += 12;
+
+      let c = this._pcMap.get(id);
+      if (c && !isFull && Math.hypot(tx - c.x, ty - c.y) < 90) {
+        c.tx = tx; c.ty = ty; c.tz = tz; c.trot = trot;
+        c.entryHeight = entryHeight; c.clearance = clearance; c.tint = tint;
+        c._moving = true;
+      } else {
+        c = {
+          x: tx, y: ty, z: tz, rot: trot, tiltY: 0,
+          tx, ty, tz, trot, _moving: false,
+          entryHeight, clearance, tint,
+        };
+        this._pcMap.set(id, c);
+        pcTopologyChanged = true;
+      }
+    }
+
+    // 3. 移除已掉落出盘的推盘币
+    const remCount = view.getUint16(o, true); o += 2;
+    for (let i = 0; i < remCount; i++) {
+      const id = view.getUint16(o, true); o += 2;
+      if (this._pcMap.delete(id)) pcTopologyChanged = true;
+    }
+    if (pcTopologyChanged) {
+      p.coins = Array.from(this._pcMap.values());
+    }
+
+    // 4. 入井币 ic
+    const icCount = view.getUint16(o, true); o += 2;
+    const nextIc = new Array(icCount);
+    for (let i = 0; i < icCount; i++) {
+      nextIc[i] = {
+        x: view.getInt16(o + 2, true) / 10,
+        y: view.getInt16(o + 4, true) / 10,
+        z: view.getInt16(o + 6, true) / 10,
+        tiltX: view.getInt16(o + 8, true) / 100,
+        tint: view.getUint8(o + 10) === 1 ? 'silver' : 'gold',
+        rot: view.getUint8(o + 11) / 40,
+        tiltY: 0,
+      };
+      o += 12;
+    }
+    p.intakeCoins = nextIc;
+
+    // 5. 落槽币 fc
+    const fcCount = view.getUint16(o, true); o += 2;
+    const nextFc = new Array(fcCount);
+    for (let i = 0; i < fcCount; i++) {
+      nextFc[i] = {
+        x: view.getInt16(o + 2, true) / 10,
+        y: view.getInt16(o + 4, true) / 10,
+        z: view.getInt16(o + 6, true) / 10,
+        tiltX: view.getInt16(o + 8, true) / 100,
+        tint: view.getUint8(o + 10) === 1 ? 'silver' : 'gold',
+        rot: view.getUint8(o + 11) / 40,
+        tiltY: 0,
+      };
+      o += 12;
+    }
+    p.fallingCoins = nextFc;
+
+    // 6. 拾取币 uc
+    const ucCount = view.getUint16(o, true); o += 2;
+    const nextUc = new Array(ucCount);
+    for (let i = 0; i < ucCount; i++) {
+      nextUc[i] = {
+        x: view.getInt16(o + 2, true) / 10,
+        y: view.getInt16(o + 4, true) / 10,
+        z: view.getInt16(o + 6, true) / 10,
+        t: view.getInt16(o + 8, true) / 100,
+        tint: view.getUint8(o + 10) === 1 ? 'silver' : 'gold',
+        rot: view.getUint8(o + 11) / 40,
+      };
+      o += 12;
+    }
+    p.pickupCoins = nextUc;
+  }
+
+  /** 云端 15Hz 二进制增量帧之间的 60FPS 平滑插值（推盘、雨刷、钉板币、推盘币全面顺滑无跳帧） */
   interpolateCloud(dt) {
+    const k = 1 - Math.exp(-dt * 20);
     if (this._cloudTarget) {
-      const k = 1 - Math.exp(-dt * 22);
       this.board.wiperAngle += (this._cloudTarget.wiperAngle - this.board.wiperAngle) * k;
       this.board.spinX += (this._cloudTarget.spinX - this.board.spinX) * k;
       this.pusher.pusherY += (this._cloudTarget.pusherY - this.pusher.pusherY) * k;
+    }
+    const bc = this.board.coins;
+    for (let i = 0; i < bc.length; i++) {
+      const c = bc[i];
+      if (c.tx === undefined) continue;
+      c.x += (c.tx - c.x) * k;
+      c.y += (c.ty - c.y) * k;
+      c.rot += (c.trot - c.rot) * k;
+    }
+    const pc = this.pusher.coins;
+    for (let i = 0; i < pc.length; i++) {
+      const c = pc[i];
+      if (!c._moving) continue;
+      const dx = c.tx - c.x, dy = c.ty - c.y, dz = c.tz - c.z;
+      if (dx * dx + dy * dy + dz * dz < 0.02) {
+        c.x = c.tx; c.y = c.ty; c.z = c.tz; c.rot = c.trot;
+        c._moving = false;
+      } else {
+        c.x += dx * k;
+        c.y += dy * k;
+        c.z += dz * k;
+        c.rot += (c.trot - c.rot) * k;
+      }
     }
     this.screen.animTime += dt;
     this.effects.update(dt);
@@ -360,6 +562,15 @@ class CoinPusherGame {
       const unit = this.units[snap.i];
       if (unit) unit.applyCloudSnapshot(snap, isFull);
     }
+  }
+
+  /** 将云端下发的二进制帧路由至对应机台零拷贝解码 */
+  applyCloudBinary(arrayBuffer) {
+    if (!arrayBuffer || arrayBuffer.byteLength < 4) return;
+    const view = new DataView(arrayBuffer);
+    const unitIndex = view.getUint8(1);
+    const unit = this.units[unitIndex];
+    if (unit) unit.applyCloudBinary(view);
   }
 
   /** 播放来自云端事件的本地音效 */

@@ -48,11 +48,23 @@ export class WSClient extends EventEmitter {
 
   send(text) {
     if (this.readyState !== 1 || this.socket.destroyed) return false;
-    // 若客户端发送缓冲区积压超过 512KB，丢弃旧广播帧防止慢网手机撑爆服务端内存
-    if (this.socket.writableLength > 524288) return false;
+    // 若客户端发送缓冲区积压超过 256KB，丢弃旧广播帧防止慢网手机撑爆服务端内存
+    if (this.socket.writableLength > 262144) return false;
     const payload = Buffer.from(text, 'utf8');
     try {
       this.socket.write(buildFrame(0x1, payload));
+      return true;
+    } catch {
+      this._cleanup();
+      return false;
+    }
+  }
+
+  sendBinary(buf) {
+    if (this.readyState !== 1 || this.socket.destroyed) return false;
+    if (this.socket.writableLength > 262144) return false;
+    try {
+      this.socket.write(buildFrame(0x2, buf));
       return true;
     } catch {
       this._cleanup();

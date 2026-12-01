@@ -38,11 +38,16 @@ export class HallNetwork {
     this.status.textContent = '正在连接云端游戏厅…';
     let ws;
     try { ws = new WebSocket(endpoint()); } catch { this.retry(); return; }
+    ws.binaryType = 'arraybuffer';
     this.socket = ws;
     const timeout = setTimeout(() => ws.close(), 7000);
     ws.onopen = () => ws.send(JSON.stringify({ type: 'join', token: this.token, instance: this.instance }));
     ws.onmessage = event => {
       if (ws !== this.socket) return;
+      if (event.data instanceof ArrayBuffer) {
+        this.hall.game.applyCloudBinary?.(event.data);
+        return;
+      }
       const msg = JSON.parse(event.data);
       const h = this.hall;
       const game = h.game;

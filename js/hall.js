@@ -1,7 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { CABINET, HALL } from './config.js?v=3d34';
 import { buildHall } from './hall-world.js?v=lobby1';
-import { HallNetwork } from './hall-network.js?v=cloud1';
+import { HallNetwork } from './hall-network.js?v=cloud2';
 import { audio } from './audio.js?v=3d34';
 
 const directions = {
