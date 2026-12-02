@@ -683,6 +683,7 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
   #hall-pad { display: grid; position: absolute; left: 14px; bottom: max(16px,env(safe-area-inset-bottom)); grid-template-columns: repeat(3,42px); gap: 3px; }
   #hall-pad button { touch-action: none; border: 1px solid #a6a5a9; border-radius: 6px; background: #182537d9; color: #ffe8c4; height: 42px; font-size: 22px; }
   #hall-pad button:first-child { grid-column: 2; }
+  #hall-pad::before { content: '滑动画面转头'; position: absolute; bottom: calc(100% + 5px); width: 100%; text-align: center; color: #fff1d8; font-size: 12px; text-shadow: 0 1px 4px #12131c; }
   #hall-pad button:nth-child(2) { grid-column: 1; }
   #hall-pad .pressed { background: #796447; }
   .hall-prompt { left: auto; right: 12px; transform: none; flex-direction: column; gap: 5px; padding: 8px 11px; font-size: 13px; }

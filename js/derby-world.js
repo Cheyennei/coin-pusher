@@ -331,9 +331,9 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   // 1. 皇家基座与胡桃木包铜沙盘台体（总宽 1520，深 980，台面高 472）
   addMesh(staticDecor, cube, darkBase, 0, 36, 0, 1400, 72, 860);
   addMesh(staticDecor, cube, brass, 0, 76, 0, 1424, 12, 884);
-  addMesh(staticDecor, cube, walnut, 0, 262, 0, 1460, 360, 920);
-  addMesh(staticDecor, cube, darkBase, 0, 456, 0, 1536, 36, 996);
-  addMesh(staticDecor, cube, brass, 0, 476, 0, 1554, 10, 1014);
+  addMesh(staticDecor, cube, walnut, 0, 258, 0, 1460, 352, 920);
+  addMesh(staticDecor, cube, darkBase, 0, 450, 0, 1536, 32, 996);
+  addMesh(staticDecor, cube, brass, 0, 468, 0, 1554, 6, 1014);
 
   // 四边胡桃木扶手护舷 + 黄铜包角 + 暖金灯带
   addMesh(staticDecor, cube, walnut, 0, 492, 482, 1540, 30, 52);
@@ -352,7 +352,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     new T.MeshStandardMaterial({ map: turfTex, roughness: 0.78, metalness: 0.04 })
   );
   turf.rotation.x = -Math.PI / 2;
-  turf.position.y = TRACK_Y;
+  turf.position.y = TRACK_Y + 0.5;
   group.add(turf);
 
   // 跑道白色立柱小护栏（内圈）
@@ -491,7 +491,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   // 7. 6 匹 3D 赛马实例
   const horses = DERBY_HORSES.map((cfg) => createRaceHorseMesh(cfg));
   for (const h of horses) {
-    h.root.position.y = TRACK_Y;
+    h.root.position.y = TRACK_Y + 0.6;
     group.add(h.root);
   }
 
@@ -586,7 +586,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
         const h = horses[i];
         const laneR = R_IN + 16 + (i * (R_OUT - R_IN - 32)) / 5;
         const pose = trackPoseAt(START_S - 8, laneR);
-        h.root.position.set(pose.x, TRACK_Y, pose.z);
+        h.root.position.set(pose.x, TRACK_Y + 0.6, pose.z);
         h.root.rotation.y = Math.atan2(-pose.headingZ, pose.headingX);
         const idle = Math.sin(nowSec * 3.5 + i * 1.3);
         h.bodyPivot.position.y = 26 + Math.abs(idle) * 0.8;
@@ -611,7 +611,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
 
         const sArc = START_S + st.distance * (RACE_LAPS * LAP_LEN);
         const pose = trackPoseAt(sArc, laneR);
-        h.root.position.set(pose.x, TRACK_Y, pose.z);
+        h.root.position.set(pose.x, TRACK_Y + 0.6, pose.z);
         h.root.rotation.y = Math.atan2(-pose.headingZ, pose.headingX);
 
         // 四蹄奔跑动画（频率随实时速度变化，冲线进入 result 后转为小步慢跑致意）

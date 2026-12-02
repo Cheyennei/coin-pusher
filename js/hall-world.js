@@ -733,6 +733,57 @@ function makeServiceCounter(room, station) {
   return {group:desk,showTokens,clear(){tokens.count=0;}};
 }
 
+function buildEntrance(room) {
+  const {halfWidth, frontWallZ, backWallZ, ceilingY} = HALL;
+  const fittings = new T.Group();
+  room.add(fittings);
+  const ink = 0x262331, bronze = 0xac8258;
+  const wallDepth = frontWallZ - backWallZ;
+  for (const side of [-1,1]) {
+    box(fittings,ink,side*(halfWidth-52),(2160+ceilingY)/2,(frontWallZ+backWallZ)/2,104,ceilingY-2160,wallDepth);
+    lightStrip(fittings,0xf1c38b,side*(halfWidth-110),2182,(frontWallZ+backWallZ)/2,7,9,wallDepth);
+  }
+  box(fittings,ink,0,ceilingY/2,frontWallZ+36,halfWidth*2,ceilingY,70);
+  box(fittings,ink,0,ceilingY+32,(frontWallZ+1130)/2,halfWidth*2,64,frontWallZ-1130);
+  box(fittings,ink,0,(ceilingY+2400)/2,backWallZ+50,halfWidth*2,ceilingY-2400,100);
+  for (let z=1510; z<frontWallZ; z+=680) {
+    box(fittings,0x373140,0,ceilingY-18,z,halfWidth*2,44,35);
+    for (const x of [-1700,1700]) {
+      box(fittings,0x302d38,x,ceilingY-26,z+160,480,50,84);
+      lightStrip(fittings,0xffdfad,x,ceilingY-54,z+160,452,6,58);
+    }
+  }
+  const glass=print(256,512,(c,w,h)=>{
+    const sky=c.createLinearGradient(0,0,w,h);
+    sky.addColorStop(0,'#293a4a'); sky.addColorStop(.53,'#344956'); sky.addColorStop(1,'#162c36');
+    c.fillStyle=sky;c.fillRect(0,0,w,h);
+    c.fillStyle='#abbcae80';c.fillRect(0,230,w,5);c.fillRect(0,242,w,2);
+    c.strokeStyle='#dce1d21a';c.lineWidth=15;
+    for(let x=-260;x<430;x+=75){c.beginPath();c.moveTo(x,0);c.lineTo(x+240,h);c.stroke();}
+  });
+  for(const side of [-1,1]){
+    const x=side*182,z=frontWallZ-62;
+    box(fittings,bronze,x,595,z,363,1170,32);
+    panel(fittings,glass,x,600,z-18,327,1118).rotation.y=Math.PI;
+    box(fittings,bronze,side*52,572,z-48,13,185,16);
+    for (const y of [499,645]) box(fittings,bronze,side*52,y,z-32,13,12,30);
+  }
+  const exit=print(320,80,(c,w,h)=>{
+    c.fillStyle='#245648';c.fillRect(0,0,w,h);c.fillStyle='#e7f5d7';
+    c.textAlign='center';c.font='bold 41px sans-serif';c.fillText('出口  EXIT',w/2,54);
+  });
+  panel(fittings,exit,0,1310,frontWallZ-22,280,70).rotation.y=Math.PI;
+  // Continue the skirting along the wall on each side of the doorway.
+  for(const side of [-1,1]){
+    const width=halfWidth-372,x=side*(372+width/2);
+    box(fittings,0x26202a,x,159,frontWallZ-22,width,318,42);
+    box(fittings,bronze,x,322,frontWallZ-22,width,12,44);
+    for (let i=1;i<=6;i++) box(fittings,0x413542,side*(465+i*405),810,frontWallZ-12,12,940,23);
+  }
+  batchDecorations(fittings);
+  return fittings;
+}
+
 export function buildHall(scene, floorY, stoolDepth, compact = false) {
   const room=new T.Group();
   room.position.y=floorY;
@@ -775,8 +826,7 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   for (const x of [-1270,1270]) {
     box(room,brass,x,6,(frontWallZ+stoolDepth+135)/2,8,5,frontWallZ-stoolDepth-135);
   }
-  box(room,border,0,159,frontWallZ,halfWidth*2,318,80);
-  box(room,brass,0,322,frontWallZ,halfWidth*2,12,86);
+  const entrance=buildEntrance(room);
 
   const amber=floorLight();
   for(const [i,x] of MACHINE_XS.entries()) {
@@ -828,5 +878,5 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   buildLounge(room,obstacles);
   buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
   obstacles.push({x:deposit.x,z:deposit.z,w:560,d:340},{x:counter.x,z:counter.z,w:650,d:355});
-  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable};
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,entrance};
 }

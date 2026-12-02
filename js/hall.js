@@ -20,7 +20,12 @@ export class ArcadeHall {
     this.world = buildHall(game.view.scene, this.floorY, this.stoolDepth, game.view.compact);
     this.player = this.world.avatar.root;
     this.player.position.set(-545,0,this.stoolDepth+980);
-    this.camera = new T.PerspectiveCamera(48,1,64,14000);
+    this.camera = new T.PerspectiveCamera(75,1,10,14000);
+    this.camera.rotation.order = 'YXZ';
+    this.pitch = .12;
+    this.lookDrag = null;
+    this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    this.player.visible = false;
     this.mode = 'walking';
     this.seatIndex = null;
     this.watchingIndex = null;
@@ -110,6 +115,10 @@ export class ArcadeHall {
   }
 
   clearInput() {
+    if (this.lookDrag && this.game.canvas.hasPointerCapture(this.lookDrag.id)) {
+      this.game.canvas.releasePointerCapture(this.lookDrag.id);
+    }
+    this.lookDrag = null;
     this.keys.clear();
     this.touch.clear();
     document.querySelectorAll('#hall-pad .pressed').forEach(el => el.classList.remove('pressed'));
@@ -156,6 +165,7 @@ export class ArcadeHall {
   }
 
   sit(index) {
+    this.clearInput();
     this.seatIndex = index;
     this.watchingIndex = index;
     this.seat = this.world.seats[index];
@@ -203,7 +213,8 @@ export class ArcadeHall {
     if (hadSeat && this.seat) {
       this.player.position.set(this.seat.position.x,0,this.stoolDepth+240);
       this.unstickFromSeats();
-      this.player.rotation.y = Math.PI;
+      this.player.rotation.y = 0;
+      this.pitch = .12;
     }
     this.seatIndex = null;
     game.syncJamPanel();
@@ -244,6 +255,26 @@ export class ArcadeHall {
   }
 
   bind() {
+    const canvas = this.game.canvas;
+    canvas.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || this.lookDrag || this.mode !== 'walking' ||
+          this.derby.open || document.querySelector('dialog[open]')) return;
+      this.lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+      canvas.focus({ preventScroll: true });
+    });
+    canvas.addEventListener('pointermove', event => {
+      const drag = this.lookDrag;
+      if (!drag || drag.id !== event.pointerId) return;
+      const gain = event.pointerType === 'mouse' ? .0035 : 2.5 / Math.min(canvas.clientWidth, canvas.clientHeight);
+      this.turn((drag.x - event.clientX) * gain);
+      this.pitch = T.MathUtils.clamp(this.pitch + (drag.y - event.clientY) * gain, -1.22, 1.22);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+    });
+    canvas.addEventListener('lostpointercapture', event => {
+      if (this.lookDrag?.id === event.pointerId) this.lookDrag = null;
+    });
     this.interact.addEventListener('click',()=>this.sitNearest());
     this.depositBtn?.addEventListener('click',()=>this.openDeposit());
     this.counterBtn.addEventListener('click', () => this.openCounter());
@@ -285,6 +316,7 @@ export class ArcadeHall {
       btn.addEventListener('pointerdown',e=>{
         if (this.mode!=='walking') return;
         e.preventDefault();
+        this.autoWalkTarget = null;
         btn.setPointerCapture(e.pointerId);
         this.touch.set(e.pointerId,btn.dataset.move);
         btn.classList.add('pressed');
@@ -299,17 +331,23 @@ export class ArcadeHall {
     });
   }
 
+  turn(angle) {
+    const yaw = this.player.rotation.y + angle;
+    this.player.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  }
+
   updateCamera() {
     const {x,z} = this.player.position;
     const aspect = this.game.canvas.clientWidth/Math.max(1,this.game.canvas.clientHeight);
-    if (aspect !== this.camera.aspect) {
-      this.camera.aspect = aspect;
-      this.camera.fov = aspect<.85 ? 64 : 47;
-      this.camera.updateProjectionMatrix();
-    }
     const derbyOpen = Boolean(this.derby?.open);
     const serviceOpen = this.depositDialog.open || this.counterDialog.open;
-    this.player.visible = !serviceOpen && !derbyOpen;
+    this.world.entrance.visible = !derbyOpen;
+    const fov = derbyOpen || serviceOpen ? (aspect < .85 ? 64 : 47) : (aspect < .85 ? 84 : 75);
+    if (aspect !== this.camera.aspect || fov !== this.camera.fov) {
+      this.camera.aspect = aspect;
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     if (derbyOpen) {
       const station = SERVICE.derby;
       const portrait = aspect < .85;
@@ -332,12 +370,10 @@ export class ArcadeHall {
       this.camera.lookAt(station.x + offset, this.floorY + (atCounter ? (portrait ? 220 : 340) : (portrait ? 350 : 430)), station.z);
       return;
     }
-    // Keep the three machines centered at the entrance on narrow screens.
-    const narrow = aspect < .85;
-    const distance = narrow ? 4250 : 3060;
-    const follow = narrow ? .24 : .51;
-    this.camera.position.set(x*follow,this.floorY+1730,z+distance);
-    this.camera.lookAt(x*follow,this.floorY+935,z-1110);
+    const seated = this.mode === 'sitting' ? T.MathUtils.smoothstep(this.sitTime, 0, .78) : 0;
+    const bob = this.reducedMotion.matches ? 0 : 4 * this.stride * this.stride;
+    this.camera.position.set(x, this.floorY + 870 - 195 * seated + bob, z);
+    this.camera.rotation.set(this.pitch * (1 - seated), this.player.rotation.y, 0, 'YXZ');
   }
 
   // ==================== 存币机：从随身倒币 → 旋转数币 → 存入账户 ====================
@@ -607,10 +643,20 @@ export class ArcadeHall {
       if (t===1) this.startPlaying();
     } else if (this.mode==='walking') {
       let dx=0,dz=0;
-      if (!this.derby?.open) {
-        for (const key of new Set([...this.keys,...this.touch.values()])) {
-          dx+=directions[key][0]; dz+=directions[key][1];
+      if (!this.derby?.open && !this.depositDialog.open && !this.counterDialog.open) {
+        this.turn((Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'))) * dt * 1.8);
+        const motion = new Set(this.keys);
+        motion.delete('ArrowLeft');
+        motion.delete('ArrowRight');
+        for (const key of this.touch.values()) motion.add(key);
+        for (const key of motion) {
+          const direction = directions[key];
+          if (direction) { dx+=direction[0]; dz+=direction[1]; }
         }
+        const yaw = this.player.rotation.y;
+        const localX = dx;
+        dx = Math.cos(yaw)*localX + Math.sin(yaw)*dz;
+        dz = Math.cos(yaw)*dz - Math.sin(yaw)*localX;
         if (!dx && !dz && this.autoWalkTarget) {
           if (this.nearDerby) {
             this.openDerby(false);
@@ -628,17 +674,24 @@ export class ArcadeHall {
         }
       }
       const len=Math.hypot(dx,dz), pos=this.player.position;
+      let travelled = 0;
       if (len && !this.network.pending) {
+        const oldX = pos.x, oldZ = pos.z;
         const distance=1100*dt/len;
         const x=pos.x+dx*distance,z=pos.z+dz*distance;
-        let moved = false;
-        if (this.canStand(x,pos.z)) { pos.x=x; moved = true; }
-        if (this.canStand(pos.x,z)) { pos.z=z; moved = true; }
-        if (!moved && this.autoWalkTarget) this.autoWalkTarget = null;
-        this.player.rotation.y=Math.atan2(-dx,-dz);
-        this.walkPhase+=dt*10;
+        if (this.canStand(x,pos.z)) pos.x=x;
+        if (this.canStand(pos.x,z)) pos.z=z;
+        travelled = Math.hypot(pos.x-oldX,pos.z-oldZ);
+        if (this.autoWalkTarget) {
+          if (!travelled) this.autoWalkTarget = null;
+          else {
+            const delta = Math.atan2(-dx,-dz) - this.player.rotation.y;
+            this.turn(Math.atan2(Math.sin(delta),Math.cos(delta)) * (1-Math.exp(-dt*6)));
+          }
+        }
+        this.walkPhase+=travelled/110;
       }
-      this.stride=T.MathUtils.damp(this.stride,len ? Math.sin(this.walkPhase) : 0,22,dt);
+      this.stride=T.MathUtils.damp(this.stride,travelled ? Math.sin(this.walkPhase) : 0,22,dt);
       this.world.avatar.pose(this.stride,0);
       const near=this.nearSeatIndex;
       const occupant = this.network.occupant(near);
