@@ -1,7 +1,7 @@
-import { prepareDeckPhysics } from './rigid-deck.js?v=contact2';
-import { makeAvatar } from './hall-world.js?v=chat1';
-import { PlayHistory } from './play-history.js?v=ledger1';
-import { HallChat } from './hall-chat.js?v=danmaku1';
+import { prepareDeckPhysics } from './rigid-deck.js';
+import { makeAvatar } from './hall-world.js';
+import { PlayHistory } from './play-history.js';
+import { HallChat } from './hall-chat.js';
 
 const colors = [0xb64c39, 0x3e86a1, 0x5c9475, 0x9263a2, 0xbe8536, 0x4671bb];
 const jacket = id => colors[(id - 1) % colors.length];

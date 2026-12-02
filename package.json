@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
-    "check": "node scripts/check-syntax.mjs",
-    "start": "node server/cloud-arcade.mjs --host 127.0.0.1 --port 8766"
+    "check": "node scripts/check-syntax.mjs && node scripts/update-versions.mjs --check",
+    "start": "node server/cloud-arcade.mjs --host 127.0.0.1 --port 8766",
+    "versions": "node scripts/update-versions.mjs"
   }
 }

@@ -1,9 +1,9 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, HALL } from './config.js?v=ledger1';
-import { buildHall } from './hall-world.js?v=chat1';
-import { HallNetwork } from './hall-network.js?v=remember1';
-import { nearbyService } from './service-layout.js?v=wallet1';
-import { audio } from './audio.js?v=3d34';
+import { CABINET, HALL } from './config.js';
+import { buildHall } from './hall-world.js';
+import { HallNetwork } from './hall-network.js';
+import { nearbyService } from './service-layout.js';
+import { audio } from './audio.js';
 
 const directions = {
   KeyW: [0,-1], ArrowUp: [0,-1], KeyS: [0,1], ArrowDown: [0,1],

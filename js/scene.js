@@ -1,8 +1,8 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js?v=ledger1';
-import { buildCabinet, decal } from './cabinet.js?v=contact2';
-import { paintLanes, paintShield } from './cabinet-art.js?v=out1';
-import { canvasTexture, studioReflections } from './cabinet-textures.js?v=3d34';
+import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js';
+import { buildCabinet, decal } from './cabinet.js';
+import { paintLanes, paintShield } from './cabinet-art.js';
+import { canvasTexture, studioReflections } from './cabinet-textures.js';
 
 function display(width, height, scale = 2) {
   const { ctx, texture } = canvasTexture(width * scale, height * scale);

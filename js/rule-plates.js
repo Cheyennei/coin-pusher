@@ -1,5 +1,5 @@
-import { drawSymbolIcon, magicianIconReady, MAGICIAN_INDEX, PAYLINES, SYMBOLS } from './config.js?v=ledger1';
-import { canvasTexture } from './cabinet-textures.js?v=3d34';
+import { drawSymbolIcon, magicianIconReady, MAGICIAN_INDEX, PAYLINES, SYMBOLS } from './config.js';
+import { canvasTexture } from './cabinet-textures.js';
 
 // 3:5 竖版图牌，与机柜左右立柱内宽比例一致
 const WIDTH = 420, HEIGHT = 700;

@@ -1,12 +1,12 @@
-import { ArcadeHall } from './hall.js?v=remember1';
-import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js?v=ledger1';
-import { MachineView } from './scene.js?v=contact2';
-import { audio } from './audio.js?v=3d34';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=out15';
-import { CenterScreen } from './screen.js?v=jp1';
+import { ArcadeHall } from './hall.js';
+import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js';
+import { MachineView } from './scene.js';
+import { audio } from './audio.js';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js';
+import { CenterScreen } from './screen.js';
 
 // JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）
-import { JACKPOT_BASE, JACKPOT_KEYS, jackpotContribution } from './jackpots.js?v=jp1';
+import { JACKPOT_BASE, JACKPOT_KEYS, jackpotContribution } from './jackpots.js';
 
 /**
  * 一台独立的推币机：独立的币槽/推盘/钉板/大屏/奖池/统计。三连机共三台。

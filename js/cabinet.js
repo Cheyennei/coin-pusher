@@ -1,6 +1,6 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, LAYOUT as L, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js?v=ledger1';
-import { shieldOutline } from './cabinet-art.js?v=out1';
+import { CABINET, LAYOUT as L, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js';
+import { shieldOutline } from './cabinet-art.js';
 import {
   backPrint,
   topperArtTexture,
@@ -10,9 +10,9 @@ import {
   coinMechTexture,
   speakerGrilleTexture,
   canvasTexture,
-} from './cabinet-textures.js?v=3d34';
+} from './cabinet-textures.js';
 
-import { rulePlate } from './rule-plates.js?v=3d34';
+import { rulePlate } from './rule-plates.js';
 
 const metal = (color, metalness, roughness) => new T.MeshStandardMaterial({ color, metalness, roughness });
 

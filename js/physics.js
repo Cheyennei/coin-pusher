@@ -1,5 +1,5 @@
-import { RigidDeck, prepareDeckPhysics } from './rigid-deck.js?v=contact2';
-import { deckSeed } from './deck-seed.js?v=contact2';
+import { RigidDeck, prepareDeckPhysics } from './rigid-deck.js';
+import { deckSeed } from './deck-seed.js';
 import {
   CABINET,
   LAYOUT,
@@ -9,8 +9,8 @@ import {
   PUSHER_THICKNESS,
   SPIN_OPENING_RADIUS,
   GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET,
-} from './config.js?v=ledger1';
-import { audio } from './audio.js?v=3d34';
+} from './config.js';
+import { audio } from './audio.js';
 
 
 import { World, Vec2, Circle, Box, Polygon } from '../vendor/planck-1.4.2/planck.mjs';

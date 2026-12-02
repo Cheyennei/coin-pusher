@@ -182,7 +182,7 @@
 
 ## 5. 多 AI 协作约定与避坑指南
 
-1. **ES Module 版本查询串必须全局一致**：本项目无打包器，靠 `?v=xxx` 刷新浏览器缓存。修改模块后，**必须确保所有文件对同一模块（尤其是单例 `audio.js`、`config.js`、`hall-world.js`）使用相同的 `?v=`**，否则会产生双份状态/静音失效。
+1. **模块版本号由脚本生成，不要手写 `?v=`**：`js/` 里的模块互相 import 时一律不带查询串，浏览器通过 `index.html` 里 `<!-- import-map:begin -->` 段的 import map 拿到按文件内容哈希生成的版本号。修改任何 `js/*.js` 或 `style.css` 后运行 `npm run versions`；`npm run check` 会在版本号过期时报错。这样服务器 Worker、测试与浏览器加载的都是同一份单例模块（以前带不同 `?v=` 会让 Node 加载两份 `audio.js`，导致联机音效丢失）。
 2. **禁止直接 `trayCoins.splice()`**：任何增删币槽实体币的逻辑必须走 `addTrayCoin()` / `_removeTrayCoinAt()`，保证 `trayGrid` 空间网格不残留幽灵币。
 3. **`MachineUnit` 与 `CoinPusherGame` 作用域边界**：在 `MachineUnit` 回调中访问全局 UI/DOM 方法时，一律通过 `this.game.xxx()` 且先判断 `this.isActive`。
 4. **切勿随意破坏已校准数值**：不要无故改动 `PUSHER_THICKNESS`、`SIDE_BAFFLE_END_Y`、`rollBalancedGrid()` 概率表，或在 `feedCoin()` 中加回会导致吐币断流的回压门限。
