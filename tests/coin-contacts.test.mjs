@@ -302,9 +302,9 @@ test('a dense bed keeps elapsed time, tips a front coin, and retains all payouts
   assert.equal(total,p.coins.length+p.dispenserQueue+p.fallingCoins.length+p.trayCount+p.sideLostCount);
 });
 
-test('OUT samples each physical lamp once with an exact one-percent cutoff', t => {
+test('OUT samples each physical lamp once with an exact 15-percent cutoff', t => {
   const board = new BoardPhysics(new EffectsLayer(), {});
-  const rolls = [.00999, .01, 0, .001, .02, 0];
+  const rolls = [.14999, .15, 0, .149, .16, 0];
   t.mock.method(Math,'random',() => { assert.ok(rolls.length); return rolls.shift(); });
   board.setLitPair(2,5);
   assert.deepEqual(board.currentOutSymbols,[2]);

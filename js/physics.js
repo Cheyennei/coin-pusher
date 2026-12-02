@@ -274,7 +274,7 @@ export class BoardPhysics {
     this.litSlots = [a,b];
     this.litHoles = new Set(this.litSlots);
     this.currentOutSymbols = forcedOut === null
-      ? [...this.litHoles].filter(() => Math.random() < .01)
+      ? [...this.litHoles].filter(() => Math.random() < .15)
       : [forcedOut];
     this.outDangerHoles = new Set(this.currentOutSymbols);
     this.outRound++;

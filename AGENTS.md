@@ -10,7 +10,7 @@
 - **项目名称**：《大魔术师 / Magic Circus》3D 街机推币机 + 多人 3D 星光游戏厅
 - **本地路径**：`h:\Code\coin-pusher`
 - **GitHub 公开仓库**：`https://github.com/Cheyennei/coin-pusher`（默认分支 `main`）
-- **技术栈**：纯原生 ES Modules（零构建）+ `Three.js 0.180.0`（`vendor/three-0.180.0/`）+ `Planck.js 1.4.2`（`vendor/planck-1.4.2/`）+ Python `aiohttp` WebSocket 联机大厅服务（`server/hall.py`）
+- **技术栈**：纯原生 ES Modules（零构建）+ `Three.js 0.180.0`（`vendor/three-0.180.0/`）+ `Planck.js 1.4.2`（`vendor/planck-1.4.2/`）+ Node.js 原生 WebSocket 云端权威服务（`server/cloud-arcade.mjs`，每台机一个 Worker 线程）
 
 ---
 
@@ -30,6 +30,7 @@
 | **联机机台状态** | `$STATE_DIRECTORY/machine-1.json` 至 `machine-3.json` | 每 3 秒原子覆盖快照，SIGTERM 时完整保存。首次发布可从上一版本的联机画面导入静止机台 |
 | **游玩账本** | `$STATE_DIRECTORY/play-ledger.jsonl` | 按账号记录入座场次与奖励，保存三台机的独立总统计和共享奖池。公网静态路由不提供该文件 |
 | **公网账户预配置** | `$STATE_DIRECTORY/account-invites.json` | 账号到口令摘要的 JSON 映射，服务只补建缺失账户 |
+| **OUT 概率** | `out15` | 每个亮起的独立图案按 15% 概率抽取，由 Worker 和单机模式共用同一判定 |
 | **浏览器自动登录** | `remember1` | 最近一次成功进入游戏厅起 30 天，登录凭证摘要随账户写入状态目录，服务重启后可继续验证 |
 | **账户数据** | `/var/lib/coin-pusher/accounts.json` | systemd 用 `StateDirectory=coin-pusher` 提供可写目录。部署包含后台改动的版本时先更新服务单元，再切换版本并重启 |
 | **GitHub Pages 默认联机** | `wss://121.41.208.184/ws`（可在 `index.html` 的 `<meta name="hall-server">` 配置域名） | 后端默认允许 `https://cheyennei.github.io`，其他来源通过环境变量 `HALL_ORIGINS` 添加 |
@@ -51,7 +52,7 @@
 - `js/hall.js` / `js/hall-world.js` / `js/hall-network.js`：3D 星光游戏厅漫游、靠近座位按 `E` 直接入座、存币机交互、WebSocket 多人位置与座位同步。
 - `js/main.js`：`MachineUnit`（三台机各自独立状态）与 `CoinPusherGame` 主循环、HUD/调试面板绑定、JP 累计、收币进筐计时器。
 - `js/audio.js`：Web Audio API 清脆金属硬币碰撞声与街机音效合成（支持后台机台 `audio.quiet` 静音）。
-- `server/hall.py`：多人大厅 HTTP + WebSocket 服务端（座位互斥、断线 15 秒保座）。
+- `server/cloud-arcade.mjs` / `server/machine-worker.mjs`：多人大厅 HTTP + WebSocket 云端权威服务与每台机的物理 Worker（旧的 Python `server/hall.py` 已删除）。
 
 ---
 
@@ -176,6 +177,9 @@
 22. **浏览器自动登录（`v=remember1`）**
    - 账号登录后本浏览器记住随机凭证，最近一次成功进入游戏厅后 30 天有效。服务端只持久化摘要和有效期。大厅「退出登录」会吊销此浏览器的凭证。
 
+23. **OUT 概率调整（`v=out15`）**
+   - 每个实际亮起的不同图案独立按 15% 概率抽取 OUT。同图案重合仍只抽一次，沿用黄灯预警、派奖暂停和投币时机保护。
+
 ## 5. 多 AI 协作约定与避坑指南
 
 1. **ES Module 版本查询串必须全局一致**：本项目无打包器，靠 `?v=xxx` 刷新浏览器缓存。修改模块后，**必须确保所有文件对同一模块（尤其是单例 `audio.js`、`config.js`、`hall-world.js`）使用相同的 `?v=`**，否则会产生双份状态/静音失效。
@@ -184,11 +188,6 @@
 4. **切勿随意破坏已校准数值**：不要无故改动 `PUSHER_THICKNESS`、`SIDE_BAFFLE_END_Y`、`rollBalancedGrid()` 概率表，或在 `feedCoin()` 中加回会导致吐币断流的回压门限。
 5. **改动后必跑校验命令**：
    ```bash
-   # JS 语法检查
-   for f in js/*.js; do node --check "$f"; done
-   # 物理与出币口测试
-   node tests/coin-contacts.test.mjs
-   node tests/outlet.test.mjs
-   # 多人大厅后端回归测试
-   python -m unittest discover -s tests -p test_hall.py
+   npm run check   # 语法检查
+   npm test        # 全部回归测试（物理、出币口、奖池、云端大厅）
    ```

@@ -2,7 +2,7 @@ import { ArcadeHall } from './hall.js?v=remember1';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js?v=ledger1';
 import { MachineView } from './scene.js?v=contact2';
 import { audio } from './audio.js?v=3d34';
-import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=bed3';
+import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js?v=out15';
 import { CenterScreen } from './screen.js?v=jp1';
 
 // JP 奖池位：每投一个币随机给其中一个奖池位累计 0.5 ± 0.2（内部小数累计，满 1 才对外显示，奖励只发整数）
@@ -1031,7 +1031,7 @@ class CoinPusherGame {
     badge.className = 'mode-badge';
     if (mode === 'slot') {
       badge.textContent = '主游戏 · 推币抽奖';
-      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；每盏亮灯独立有 1% 概率成为 OUT，同一图案只抽一次。先黄灯预警 1.5 秒，红灯后新投的普通币命中该图案才清零。';
+      tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；每盏亮灯独立有 15% 概率成为 OUT，同一图案只抽一次。先黄灯预警 1.5 秒，红灯后新投的普通币命中该图案才清零。';
       dropBtnTitle.textContent = '🪙 投入代币';
     } else if (mode === 'mary') {
       badge.classList.add('mary');
