@@ -1,6 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { SERVICE } from './service-layout.js';
 import { MACHINE_COUNT, machineX, HALL } from './config.js';
+import { makeHorseDerbyTable } from './derby-world.js';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 
@@ -586,9 +587,10 @@ function buildHallLighting(room, machines, wall, ceiling, floorZ) {
     for (const offset of [-34,34]) box(decor,brass,x+offset,1480,wall+184,9,224,22);
     glow(room,glowTexture,0xefab64,x,1480,wall+112,750,1080,.23);
   }
-  const {counter,deposit}=SERVICE;
+  const {counter,deposit,derby}=SERVICE;
   glow(room,glowTexture,teal,deposit.x,8,deposit.z+194,1260,1120,.22,true);
   glow(room,glowTexture,0xeeb46d,counter.x,8,counter.z+197,1220,1150,.26,true);
+  glow(room,glowTexture,0xf5c469,derby.x,8,derby.z,2280,1680,.26,true);
   glow(room,glowTexture,0xbe6489,-2465,8,1720,2170,1730,.13,true);
   batchDecorations(decor);
 }
@@ -819,11 +821,12 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
 
   const seats=MACHINE_XS.map(x=>makeStool(room,x,stoolDepth));
   const avatar=makeAvatar(room);
-  const { deposit, counter } = SERVICE;
+  const { deposit, counter, derby } = SERVICE;
   const kiosk=makeDepositKiosk(room,deposit.x,deposit.z);
   const serviceCounter=makeServiceCounter(room,counter);
+  const derbyTable=makeHorseDerbyTable(room,obstacles,derby,compact);
   buildLounge(room,obstacles);
   buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
   obstacles.push({x:deposit.x,z:deposit.z,w:560,d:340},{x:counter.x,z:counter.z,w:650,d:355});
-  return {room,avatar,seats,obstacles,kiosk,serviceCounter};
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable};
 }

@@ -20,6 +20,8 @@ import { PlayLedger } from './play-ledger.mjs';
 import { JackpotBank } from './jackpot-bank.mjs';
 import { Accounts } from './accounts.mjs';
 import { nearbyService } from '../js/service-layout.js';
+import { HorseDerbyEngine, DERBY_MAX_BET, QUINELLA_PAIRS } from '../js/horse-derby.js';
+import { jackpotContribution } from '../js/jackpots.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
 import { createAdminServer } from './admin.mjs';
 
@@ -108,6 +110,7 @@ export class CloudArcade {
     this.chatSequence = 0;
     this.hallChat = [];
     this.hallDirty = false;
+    this.derbyPoolDirty = false;
     this.reqSeq = 1;
     this.pendingCoinActions = new Map();
     this.pendingFastSteps = new Map();
@@ -123,6 +126,13 @@ export class CloudArcade {
       occupantId: null,
       ready: false,
     }));
+
+    // 全厅共享《黄金皇家赛马机》权威引擎（0 物理阻塞，多玩家同场买马、动态概率调控）
+    this.derby = new HorseDerbyEngine({
+      getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
+      onRoundChange: () => this.broadcastDerbyState(),
+      onSettle: (settlement) => this._handleDerbySettle(settlement),
+    });
 
     this.ready = Promise.all(
       Array.from({ length: MACHINE_COUNT }, (_, i) => this._spawnWorker(i))
@@ -294,6 +304,70 @@ export class CloudArcade {
     if (!accountId) return null;
     const { balance, carried } = this.accounts.state(accountId);
     return balance + carried;
+  }
+
+  _accountTotalAssets(accountId) {
+    const walletAssets = this._accountWalletAssets(accountId);
+    if (walletAssets === null) return null;
+    let tray = 0;
+    for (const guest of this.guests.values()) {
+      if (guest.accountId === accountId && guest.seat !== null) {
+        tray += this.unitCache[guest.seat]?.trayCount ?? 0;
+      }
+    }
+    return walletAssets + tray;
+  }
+
+  broadcastDerbyState(nowMs = Date.now()) {
+    this.derbyPoolDirty = false;
+    for (const g of this.guests.values()) {
+      if (g.ws?.readyState === 1) {
+        g.ws.send(JSON.stringify({
+          type: 'derby_state',
+          derby: this.derby.publicState(nowMs, g.accountId),
+        }));
+      }
+    }
+  }
+
+  _handleDerbySettle({ roundId, winner, payouts }) {
+    const ann = [];
+    for (const p of payouts) {
+      if (p.totalPayout > 0) {
+        try {
+          this.accounts.change(p.playerId, 0, p.totalPayout);
+          this.sendWallet(p.playerId);
+        } catch (err) {
+          console.error('Unable to credit derby payout:', err);
+        }
+      }
+      const msgPayload = JSON.stringify({
+        type: 'derby_result',
+        roundId,
+        winner,
+        totalBet: p.totalBet,
+        totalPayout: p.totalPayout,
+        hits: p.hits,
+      });
+      for (const g of this.guests.values()) {
+        if (g.accountId === p.playerId && g.ws?.readyState === 1) {
+          g.ws.send(msgPayload);
+        }
+      }
+      const maxOdds = p.hits.reduce((m, h) => Math.max(m, h.odds || 0), 0);
+      if (p.totalPayout >= 60 || (p.totalPayout > 0 && maxOdds >= 15)) {
+        ann.push({
+          text: `🐎 黄金赛马开出 #${winner.first}冠·[${winner.quinella}]！${p.name || '玩家'} 赢得 +${p.totalPayout} 币！`,
+          unit: 'derby',
+        });
+      }
+    }
+    if (ann.length > 0) {
+      const packet = JSON.stringify({ type: 'cloud_tick', u: [], ann });
+      for (const g of this.guests.values()) {
+        if (g.ws?.readyState === 1) g.ws.send(packet);
+      }
+    }
   }
 
   _syncAccountAssets(accountId) {
@@ -551,6 +625,69 @@ export class CloudArcade {
       return null;
     }
 
+    if (kind === 'derby_bet') {
+      if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, 'derby')) {
+        return { type: 'derby_error', text: '请走到大厅中央赛马沙盘旁再下注' };
+      }
+      if (this.derby.phase !== 'betting') {
+        return { type: 'derby_error', text: '本局已封盘开跑，请等待下一局下注' };
+      }
+      const list = Array.isArray(msg.bets) ? msg.bets : [];
+      if (list.length < 1 || list.length > 21) {
+        return { type: 'derby_error', text: '押注请求格式无效' };
+      }
+      let totalCost = 0;
+      for (const item of list) {
+        if (!item || typeof item !== 'object') return { type: 'derby_error', text: '押注项无效' };
+        const amt = item.amount;
+        if (!Number.isSafeInteger(amt) || amt <= 0 || amt > DERBY_MAX_BET) {
+          return { type: 'derby_error', text: '押注代币数量无效' };
+        }
+        if (item.kind === 'win') {
+          const h = Number(item.target);
+          if (!Number.isInteger(h) || h < 1 || h > 6) return { type: 'derby_error', text: '请选择 1~6 号赛马' };
+        } else if (item.kind === 'quinella') {
+          if (typeof item.target !== 'string' || !QUINELLA_PAIRS.includes(item.target)) {
+            return { type: 'derby_error', text: '连赢组合无效' };
+          }
+        } else {
+          return { type: 'derby_error', text: '押注类型无效' };
+        }
+        totalCost += amt;
+      }
+
+      const curSlip = this.derby.playerSlip(g.accountId);
+      if (curSlip.total + totalCost > DERBY_MAX_BET) {
+        return { type: 'derby_error', text: `单局最多押注 ${DERBY_MAX_BET} 枚代币` };
+      }
+      const wallet = this.wallet(g);
+      if (wallet.carried < totalCost) {
+        return { type: 'derby_error', text: '随身代币不足，请先到右侧服务台取币' };
+      }
+
+      this.accounts.change(g.accountId, 0, -totalCost);
+      const jpCount = Math.floor(totalCost / 4);
+      for (let k = 0; k < jpCount; k++) {
+        const { index, cents } = jackpotContribution();
+        this.jackpots.add(index, cents);
+      }
+      for (const item of list) {
+        this.derby.placeBet(g.accountId, {
+          kind: item.kind,
+          target: item.target,
+          amount: item.amount,
+          name: g.displayName,
+        });
+      }
+      this.sendWallet(g.accountId);
+      this.derbyPoolDirty = true;
+      return {
+        type: 'derby_bet_ok',
+        mySlip: this.derby.playerSlip(g.accountId),
+        poolTotals: this.derby.poolTotals,
+      };
+    }
+
     if (kind === 'withdraw' || kind === 'deposit_carried' || kind === 'drain_basket') {
       const wallet = this.wallet(g);
       const service = kind === 'withdraw' ? 'counter' : 'deposit';
@@ -578,6 +715,18 @@ export class CloudArcade {
   }
 
   flushHall() {
+    this.derby.tick(Date.now());
+    if (this.derbyPoolDirty) {
+      this.derbyPoolDirty = false;
+      const poolPacket = JSON.stringify({
+        type: 'derby_pool',
+        roundId: this.derby.roundId,
+        poolTotals: this.derby.poolTotals,
+      });
+      for (const g of this.guests.values()) {
+        if (g.ws && g.ws.readyState === 1) g.ws.send(poolPacket);
+      }
+    }
     if (!this.hallDirty) return;
     this.hallDirty = false;
     const payload = JSON.stringify({ type: 'hall', players: this.hallSnapshot() });
@@ -750,6 +899,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           allowDebug: arcade.allowDebug,
           players: arcade.hallSnapshot(),
           chat: arcade.hallChat,
+          derby: arcade.derby.publicState(now, guest.accountId),
           machines: arcade.unitCache.map(c => ({ i: c.index, meta: { ...c.meta, jp: arcade.jackpots.display() } })),
         }));
         for (let i = 0; i < MACHINE_COUNT; i++) {

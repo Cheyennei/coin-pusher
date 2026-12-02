@@ -203,6 +203,11 @@
    - 总资产口径统一为 `账户余额 + 随身代币 + 当前所坐机台币槽硬币数`，作用于 `CenterScreen.rollBalancedGrid()` 的全部中奖项（普通连线、小玛丽、叠叠乐与动态 JP1~ALL）。
    - 云端主线程在入座/离座及每次钱包变动时向对应机台 Worker 实时同步 `walletAssets`，Worker 叠加本机实时 `pusher.trayCount` 计算乘数；单机模式同步接入；管理后台新增「总资产」与「中奖倍率」只读列（前台不暴露）。
 
+30. **大厅新街机：《黄金皇家赛马机（Royal Golden Derby）》**
+   - 新增前后端共用赛马核心引擎 `js/horse-derby.js`、3D 环形绿茵沙盘与 6 匹关节骑师赛马动画 `js/derby-world.js`、以及非遮挡街机押注台控制器 `js/derby-ui.js`。
+   - 摆放在大厅南侧中央（`x = 0, z = 3380`），玩家走近按 `E`（或点击顶栏「🐎 皇家赛马」自动跑过去）即可切换至黄金俯瞰视角；上半屏观看 3D 机械闸门开闸、1.5 圈弯道超车与终点冲线（同时支持联机聊天与飘屏弹幕助威），下半屏使用随身代币押注「独赢 WIN（6 选 1）」与「连赢 QUINELLA（15 组无序冠亚军）」，含「🌟 黄金双倍场 ×2」与「🔥 黑马狂飙场」特殊局及一键续押。
+   - 服务端 `CloudArcade` 权威同步全局同一场赛事（封盘仅广播一次紧凑 `racePlan`，客户端 60FPS 确定性插值，零物理阻塞），开奖权重自动联动玩家总资产动态概率 `wealthOddsMultiplier`，押注同步向全厅共享 `JackpotBank` 注水，大奖触发全厅播报；单机模式无缝本地运行；新增 `tests/horse-derby.test.mjs`。
+
 ## 5. 多 AI 协作约定与避坑指南
 
 1. **模块版本号由脚本生成，不要手写 `?v=`**：`js/` 里的模块互相 import 时一律不带查询串，浏览器通过 `index.html` 里 `<!-- import-map:begin -->` 段的 import map 拿到按文件内容哈希生成的版本号。修改任何 `js/*.js` 或 `style.css` 后运行 `npm run versions`；`npm run check` 会在版本号过期时报错。这样服务器 Worker、测试与浏览器加载的都是同一份单例模块（以前带不同 `?v=` 会让 Node 加载两份 `audio.js`，导致联机音效丢失）。

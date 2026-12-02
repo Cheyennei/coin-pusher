@@ -620,7 +620,10 @@ class CoinPusherGame {
     item.className = 'announce-pill';
     item.textContent = `${text}（点击围观）`;
     item.onclick = () => {
-      if (this.cloudMode && Number.isInteger(unitIndex)) {
+      if (unitIndex === 'derby') {
+        if (this.hall.playing && this.isSpectating) this.hall.standUp();
+        if (!this.hall.playing) this.hall.openDerby(true);
+      } else if (this.cloudMode && Number.isInteger(unitIndex)) {
         this.hall.watchMachine(unitIndex);
       }
       item.remove();

@@ -2,7 +2,8 @@ import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { CABINET, HALL } from './config.js';
 import { buildHall } from './hall-world.js';
 import { HallNetwork } from './hall-network.js';
-import { nearbyService } from './service-layout.js';
+import { SERVICE, nearbyService } from './service-layout.js';
+import { HorseDerbyController } from './derby-ui.js';
 import { audio } from './audio.js';
 
 const directions = {
@@ -31,12 +32,16 @@ export class ArcadeHall {
     this.interact = document.getElementById('hall-interact');
     this.depositBtn = document.getElementById('hall-deposit');
     this.counterBtn = document.getElementById('hall-withdraw');
+    this.derbyBtn = document.getElementById('hall-derby');
+    this.gotoDerbyBtn = document.getElementById('hall-goto-derby');
     this.carriedEl = document.getElementById('hall-carried');
     this.hint = document.getElementById('hall-hint');
     this.cardEl = document.getElementById('hall-card');
     this.cardCoins = 0;         // 会员卡里已存入的币数
     this.carriedCoins = 0;      // 单机模式下的随身代币数
     this.depositing = null;     // 正在数币的动画状态
+    this.autoWalkTarget = null;
+    this.derby = new HorseDerbyController(this);
     this.bindDeposit();
     this.bindCounter();
     this.bind();
@@ -56,6 +61,11 @@ export class ArcadeHall {
   get nearCounter() {
     const { x, z } = this.player.position;
     return Boolean(this.network?.wallet) && nearbyService(x, z, 'counter');
+  }
+
+  get nearDerby() {
+    const { x, z } = this.player.position;
+    return nearbyService(x, z, 'derby');
   }
 
   /** 距离最近的座位序号（每台机器正前方一个座位）；不在任何座位附近返回 -1 */
@@ -208,26 +218,63 @@ export class ArcadeHall {
     game.canvas.focus({preventScroll:true});
   }
 
+  openDerby(walkIfFar = false) {
+    if (this.mode !== 'walking' || this.counterDialog.open || this.depositDialog.open) return;
+    if (!this.nearDerby) {
+      if (walkIfFar) {
+        this.autoWalkTarget = { x: SERVICE.derby.x, z: SERVICE.derby.z - 820 };
+        this.hint.textContent = '🐎 正在走向黄金皇家赛马机…';
+      }
+      return;
+    }
+    this.autoWalkTarget = null;
+    this.clearInput();
+    this.network.move?.();
+    document.body.dataset.derby = '1';
+    this.derby.setOpen(true);
+    this.updateCamera();
+  }
+
+  closeDerby() {
+    if (!this.derby?.open) return;
+    delete document.body.dataset.derby;
+    this.derby.setOpen(false);
+    this.updateCamera();
+    this.game.canvas.focus({ preventScroll: true });
+  }
+
   bind() {
     this.interact.addEventListener('click',()=>this.sitNearest());
     this.depositBtn?.addEventListener('click',()=>this.openDeposit());
     this.counterBtn.addEventListener('click', () => this.openCounter());
+    this.derbyBtn?.addEventListener('click', () => this.openDerby());
+    this.gotoDerbyBtn?.addEventListener('click', () => this.openDerby(true));
     document.getElementById('btn-leave-seat').addEventListener('click',()=>this.standUp());
     window.addEventListener('keydown',e=>{
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+      if (e.target?.matches?.('input, textarea, select')) return;
       if (this.playing) {
         if (e.code==='Escape' && document.getElementById('rules-modal').classList.contains('hidden')) this.standUp();
+        return;
+      }
+      if (this.derby?.open) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.closeDerby();
+        }
         return;
       }
       if (this.mode !== 'walking') return;
       if (directions[e.code]) {
         e.preventDefault();
+        this.autoWalkTarget = null;
         this.keys.add(e.code);
       } else if (e.code==='KeyE' && !e.repeat) {
         e.preventDefault();
-        // 站在存币机前优先投币入卡，否则坐下最近座位
+        // 按靠近优先级触发：服务台 / 存币机 / 皇家赛马机 / 推币机入座
         if (this.nearCounter) this.openCounter();
         else if (this.nearDeposit) this.openDeposit();
+        else if (this.nearDerby) this.openDerby();
         else this.sitNearest();
       }
     });
@@ -260,8 +307,20 @@ export class ArcadeHall {
       this.camera.fov = aspect<.85 ? 64 : 47;
       this.camera.updateProjectionMatrix();
     }
+    const derbyOpen = Boolean(this.derby?.open);
     const serviceOpen = this.depositDialog.open || this.counterDialog.open;
-    this.player.visible = !serviceOpen;
+    this.player.visible = !serviceOpen && !derbyOpen;
+    if (derbyOpen) {
+      const station = SERVICE.derby;
+      const portrait = aspect < .85;
+      const dist = portrait ? Math.max(1560, 1080 / aspect) : 1380;
+      const camY = portrait ? 472 + dist * .78 : 1490;
+      const camZ = station.z + (portrait ? dist * .82 : 1220);
+      const lookY = portrait ? 472 - dist * .17 : 210;
+      this.camera.position.set(station.x, this.floorY + camY, camZ);
+      this.camera.lookAt(station.x, this.floorY + lookY, station.z + 150);
+      return;
+    }
     if (serviceOpen) {
       const atCounter = this.counterDialog.open;
       const station = (atCounter ? this.world.serviceCounter : this.world.kiosk).group.position;
@@ -358,6 +417,8 @@ export class ArcadeHall {
 
   closeServiceDialogs() {
     this.withdrawPending = false;
+    this.autoWalkTarget = null;
+    this.closeDerby();
     this.closeDeposit();
     if (this.counterDialog.open) this.counterDialog.close();
   }
@@ -533,6 +594,7 @@ export class ArcadeHall {
     this.network.update(dt);
     this.updateDeposit();
     this.updateDispenser();
+    this.derby?.update(performance.now());
     if (this.playing) return;
     if (this.mode==='sitting') {
       this.sitTime += dt;
@@ -545,15 +607,34 @@ export class ArcadeHall {
       if (t===1) this.startPlaying();
     } else if (this.mode==='walking') {
       let dx=0,dz=0;
-      for (const key of new Set([...this.keys,...this.touch.values()])) {
-        dx+=directions[key][0]; dz+=directions[key][1];
+      if (!this.derby?.open) {
+        for (const key of new Set([...this.keys,...this.touch.values()])) {
+          dx+=directions[key][0]; dz+=directions[key][1];
+        }
+        if (!dx && !dz && this.autoWalkTarget) {
+          if (this.nearDerby) {
+            this.openDerby(false);
+          } else {
+            const tx = this.autoWalkTarget.x - this.player.position.x;
+            const tz = this.autoWalkTarget.z - this.player.position.z;
+            if (Math.hypot(tx, tz) < 40) {
+              this.autoWalkTarget = null;
+              this.openDerby(false);
+            } else {
+              dx = tx;
+              dz = tz;
+            }
+          }
+        }
       }
       const len=Math.hypot(dx,dz), pos=this.player.position;
       if (len && !this.network.pending) {
         const distance=1100*dt/len;
         const x=pos.x+dx*distance,z=pos.z+dz*distance;
-        if (this.canStand(x,pos.z)) pos.x=x;
-        if (this.canStand(pos.x,z)) pos.z=z;
+        let moved = false;
+        if (this.canStand(x,pos.z)) { pos.x=x; moved = true; }
+        if (this.canStand(pos.x,z)) { pos.z=z; moved = true; }
+        if (!moved && this.autoWalkTarget) this.autoWalkTarget = null;
         this.player.rotation.y=Math.atan2(-dx,-dz);
         this.walkPhase+=dt*10;
       }
@@ -569,17 +650,22 @@ export class ArcadeHall {
       }
       const atCounter = this.nearCounter;
       const atKiosk = this.nearDeposit && !atCounter;
+      const atDerby = this.nearDerby && !atCounter && !atKiosk && near < 0;
       this.counterBtn.hidden = !atCounter;
       if (this.interact.hidden===(near>=0)) this.interact.hidden=near<0;
       if (this.depositBtn) {
         if (this.depositBtn.hidden===atKiosk) this.depositBtn.hidden=!atKiosk;
         if (atCounter || atKiosk) this.interact.hidden=true;
       }
-      const prompt = atCounter ? '服务台 · 从账户取币后即可投币'
+      if (this.derbyBtn) {
+        this.derbyBtn.hidden = !atDerby;
+      }
+      const prompt = atCounter ? '服务台 · 从账户取币后即可投币或赛马押注'
         : atKiosk ? `存币机 · 随身 ${this.carriedCount()} 枚，按 E 存入账户`
+        : atDerby ? '🐎 黄金皇家赛马机 · 按 E 打开押注台与俯瞰实况'
         : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 游玩中（可点击围观实时实况）' : ' 重连中'}`
         : this.network.pending ? '正在确认座位…'
-        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近机台入座或围观，到右侧服务台取币';
+        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机或中央黄金赛马机游玩，右侧服务台取币';
       if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
       this.updateWallet();
     }

@@ -1225,3 +1225,363 @@ body[data-location="hall"] .machine-status { display: none; }
   #chat-message { font-size: 16px; }
   .danmaku-item { font-size: 15px; padding: 2px 8px; }
 }
+
+/* ===== 《黄金皇家赛马机》大厅按钮与俯瞰押注台 UI ===== */
+#hall-goto-derby {
+  border: 1px solid #e7be6e;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: linear-gradient(180deg, #4b3119, #2b1b10);
+  color: #ffe49c;
+  font: 700 11px/1.4 "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+#hall-goto-derby:hover { border-color: #fff0b8; filter: brightness(1.1); }
+
+#hall-derby {
+  pointer-events: auto;
+  color: #2c1804;
+  background: linear-gradient(180deg, #ffe083, #e09f3e);
+  border: 1px solid #fff1bc;
+  border-radius: 7px;
+  padding: 8px 14px;
+  font: 800 13px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(245, 180, 66, 0.35);
+}
+#hall-derby kbd { font: inherit; }
+
+body[data-derby="1"] :is(#hall-hud, #cloud-switcher) { visibility: hidden; pointer-events: none; }
+body[data-derby="1"] .arcade-chat {
+  top: 58px;
+  bottom: auto;
+  right: 14px;
+  z-index: 9;
+}
+
+.derby-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  color: #fdf4e3;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.derby-hud[hidden] { display: none; }
+
+.derby-topbar {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(18, 16, 26, 0.88);
+  border: 1px solid rgba(226, 183, 106, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.derby-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.derby-phase-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  background: #14532d;
+  border: 1px solid #4ade80;
+  color: #dcfce7;
+}
+.derby-phase-badge[data-phase="racing"] {
+  background: #7f1d1d;
+  border-color: #fb7185;
+  color: #ffe4e6;
+}
+.derby-phase-badge[data-phase="result"] {
+  background: #713f12;
+  border-color: #fde047;
+  color: #fef9c3;
+}
+.derby-timer {
+  min-width: 40px;
+  text-align: center;
+  font: 900 20px/1 monospace;
+  color: #ffd866;
+}
+.derby-special-badge {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(246, 205, 123, 0.4);
+  color: #f6d592;
+}
+.derby-special-badge[data-special="double"] {
+  background: linear-gradient(90deg, #92400e, #b45309);
+  border-color: #fde68a;
+  color: #fffbeb;
+}
+.derby-special-badge[data-special="dark"] {
+  background: linear-gradient(90deg, #831843, #6b21a8);
+  border-color: #f9a8d4;
+  color: #fdf2f8;
+}
+.derby-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  font-size: 11px;
+}
+.derby-hist-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(34, 48, 42, 0.85);
+  border: 1px solid rgba(167, 243, 208, 0.32);
+  color: #d1fae5;
+  font-variant-numeric: tabular-nums;
+}
+.derby-hist-empty { color: #a8a29e; }
+
+.derby-close-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #d4af7a;
+  background: #2b2133;
+  color: #ffe6bd;
+  font: 700 12px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.derby-close-btn:hover { background: #3b2d46; }
+.derby-close-btn kbd { font: inherit; opacity: 0.8; }
+
+.derby-board {
+  pointer-events: auto;
+  width: min(1040px, 100%);
+  margin: 0 auto;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(20, 18, 28, 0.90), rgba(13, 18, 20, 0.95));
+  border: 1px solid rgba(220, 178, 98, 0.62);
+  box-shadow: 0 -6px 28px rgba(0, 0, 0, 0.62);
+  display: grid;
+  gap: 8px;
+}
+
+.derby-tabs { display: none; gap: 6px; }
+.derby-tabs button {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #6b5b4b;
+  background: #1f1c29;
+  color: #d6cbbd;
+  font: 800 12px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.derby-tabs button.active {
+  background: linear-gradient(180deg, #ca8a04, #854d0e);
+  border-color: #fef08a;
+  color: #fffbeb;
+}
+
+.derby-columns {
+  display: grid;
+  grid-template-columns: minmax(250px, 34%) minmax(0, 1fr);
+  gap: 10px;
+}
+.derby-col h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #fde68a;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.derby-col h4 span { font-size: 11px; font-weight: 400; color: #b6c2bd; }
+
+.derby-win-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.derby-quinella-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.derby-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 40px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(186, 158, 112, 0.42);
+  background: rgba(27, 38, 34, 0.86);
+  color: #f8fafc;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.derby-cell:hover:not(:disabled) {
+  border-color: #fde047;
+  background: rgba(40, 58, 50, 0.95);
+  transform: translateY(-1px);
+}
+.derby-cell:disabled { opacity: 0.78; cursor: default; }
+.derby-cell.has-bet {
+  border-color: #fbbf24;
+  background: linear-gradient(180deg, rgba(82, 54, 14, 0.9), rgba(45, 31, 10, 0.92));
+  box-shadow: inset 0 0 0 1px rgba(253, 224, 71, 0.35);
+}
+.derby-cell.winner {
+  border-color: #fffbeb;
+  background: linear-gradient(180deg, #d97706, #92400e);
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.8);
+  animation: derbyWinPulse 0.65s ease-in-out infinite alternate;
+}
+@keyframes derbyWinPulse {
+  from { filter: brightness(1); }
+  to   { filter: brightness(1.24); }
+}
+
+.win-cell .horse-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.win-cell .horse-tag i {
+  font-style: normal;
+  font-weight: 900;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--horse-color, #fbbf24);
+  color: #0b0f14;
+}
+.win-cell .horse-tag b {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-cell .pair-tag {
+  font-weight: 900;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.q-cell .pair-tag em { font-style: normal; }
+
+.derby-cell .cell-odds {
+  font: 900 13px/1 monospace;
+  color: #fde047;
+}
+.derby-cell .cell-bet {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #fde047;
+  color: #291800;
+  font: 900 10px/1.3 monospace;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.derby-cell .cell-bet[hidden] { display: none; }
+
+.derby-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(212, 175, 122, 0.25);
+}
+.derby-wallet-strip {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: #d6d3d1;
+}
+.derby-wallet-strip b {
+  color: #fde047;
+  font: 900 14px monospace;
+}
+.derby-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chip-label { font-size: 12px; color: #cbd5e1; }
+.derby-chips { display: flex; gap: 5px; }
+.derby-chip {
+  min-width: 44px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid #9ca3af;
+  background: #1e293b;
+  color: #f1f5f9;
+  font: 800 12px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.derby-chip.active {
+  background: radial-gradient(circle at 35% 30%, #fef08a, #d97706);
+  border-color: #fffbeb;
+  color: #271500;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.55);
+}
+.derby-act-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #a89984;
+  background: #2b2436;
+  color: #fde68a;
+  font: 700 12px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.derby-act-btn.gold {
+  background: linear-gradient(180deg, #fbbf24, #b45309);
+  border-color: #fef08a;
+  color: #241300;
+}
+.derby-act-btn:disabled { opacity: 0.45; cursor: default; }
+.derby-act-btn[hidden] { display: none; }
+
+.derby-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: #bae6fd;
+  min-height: 1.25em;
+}
+
+@media (max-width: 820px) {
+  .derby-hud { padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+  .derby-history { display: none; }
+  .derby-tabs { display: flex; }
+  .derby-columns { grid-template-columns: 1fr; }
+  .derby-col h4 { display: none; }
+  .derby-hud[data-tab="win"] .derby-col-q { display: none; }
+  .derby-hud[data-tab="quinella"] .derby-col-win { display: none; }
+  .derby-quinella-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .derby-cell { min-height: 36px; padding: 4px 7px; }
+}

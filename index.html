@@ -9,30 +9,33 @@
   <script type="importmap">
 {
   "imports": {
-    "./js/audio.js": "./js/audio.js?v=89f9f767bd",
+    "./js/audio.js": "./js/audio.js?v=b91365e62d",
     "./js/cabinet-art.js": "./js/cabinet-art.js?v=0b81c0897f",
     "./js/cabinet-textures.js": "./js/cabinet-textures.js?v=ec585188f3",
     "./js/cabinet.js": "./js/cabinet.js?v=f1079b09cd",
     "./js/config.js": "./js/config.js?v=0f51a21b5e",
     "./js/deck-seed.js": "./js/deck-seed.js?v=aca9e063fd",
+    "./js/derby-ui.js": "./js/derby-ui.js?v=86714a00c0",
+    "./js/derby-world.js": "./js/derby-world.js?v=8f4f88caa1",
     "./js/hall-chat.js": "./js/hall-chat.js?v=41d4da7288",
-    "./js/hall-network.js": "./js/hall-network.js?v=934ff4aac3",
-    "./js/hall-world.js": "./js/hall-world.js?v=a882c8970f",
-    "./js/hall.js": "./js/hall.js?v=96f9e2fa50",
+    "./js/hall-network.js": "./js/hall-network.js?v=62247431ec",
+    "./js/hall-world.js": "./js/hall-world.js?v=c5d3fdaa4d",
+    "./js/hall.js": "./js/hall.js?v=8bc8af2f0e",
+    "./js/horse-derby.js": "./js/horse-derby.js?v=a55c430907",
     "./js/jackpots.js": "./js/jackpots.js?v=de156bedd0",
-    "./js/main.js": "./js/main.js?v=8c6935d6a9",
+    "./js/main.js": "./js/main.js?v=b4546259da",
     "./js/physics.js": "./js/physics.js?v=269abff3ed",
     "./js/play-history.js": "./js/play-history.js?v=45d3bd5274",
     "./js/rigid-deck.js": "./js/rigid-deck.js?v=30a8085dba",
     "./js/rule-plates.js": "./js/rule-plates.js?v=3d93758012",
     "./js/scene.js": "./js/scene.js?v=b5c2bc7e83",
     "./js/screen.js": "./js/screen.js?v=093f389c36",
-    "./js/service-layout.js": "./js/service-layout.js?v=da7680761a"
+    "./js/service-layout.js": "./js/service-layout.js?v=9d51f77c73"
   }
 }
   </script>
   <!-- import-map:end -->
-  <link rel="stylesheet" href="style.css?v=c53c7fbd1e" />
+  <link rel="stylesheet" href="style.css?v=aeedfb89a4" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -88,13 +91,14 @@
         <div class="canvas-stage" id="canvas-stage">
           <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
           <div id="hall-hud">
-            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button><button type="button" id="hall-logout" hidden>退出登录</button></div></div></header>
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><button type="button" id="hall-goto-derby">🐎 皇家赛马</button><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button><button type="button" id="hall-logout" hidden>退出登录</button></div></div></header>
             <div class="hall-controls"><span>WASD / 方向键移动</span></div>
             <div class="hall-prompt" aria-live="polite">
               <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
               <button type="button" id="hall-interact" hidden>坐下 <kbd>E</kbd></button>
               <button type="button" id="hall-withdraw" hidden>取币 <kbd>E</kbd></button>
               <button type="button" id="hall-deposit" hidden>投币入卡 <kbd>E</kbd></button>
+              <button type="button" id="hall-derby" hidden>🐎 赛马押注 <kbd>E</kbd></button>
             </div>
             <div id="hall-pad" aria-label="移动人物">
               <button data-move="ArrowUp" aria-label="前进">↑</button>
@@ -112,6 +116,49 @@
             <button type="button" class="unit-tab" data-unit="1">2号·空闲</button>
             <button type="button" class="unit-tab" data-unit="2">3号·空闲</button>
           </div>
+          <!-- 《黄金皇家赛马机》非遮挡俯瞰押注台（上半屏看3D跑马与弹幕，下半屏下注） -->
+          <section class="derby-hud" id="derby-hud" hidden aria-label="黄金皇家赛马机">
+            <header class="derby-topbar">
+              <div class="derby-title-wrap">
+                <span class="derby-phase-badge" id="derby-phase-badge" data-phase="betting">第 #1 场 · 开放下注</span>
+                <strong class="derby-timer" id="derby-timer">18s</strong>
+                <span class="derby-special-badge" id="derby-special-badge" data-special="normal">皇家常规杯</span>
+              </div>
+              <div class="derby-history" id="derby-history" aria-label="近期赛果"></div>
+              <button type="button" class="derby-close-btn" id="derby-close">离开赛马台 <kbd>Esc</kbd></button>
+            </header>
+
+            <div class="derby-board">
+              <div class="derby-tabs" role="tablist">
+                <button type="button" class="active" data-derby-tab="win">🏆 独赢 WIN（猜冠军）</button>
+                <button type="button" data-derby-tab="quinella">⚡ 连赢 QUINELLA（猜前二名）</button>
+              </div>
+              <div class="derby-columns">
+                <div class="derby-col derby-col-win">
+                  <h4>🏆 独赢 WIN <span>猜中第 1 名即得对应倍数</span></h4>
+                  <div class="derby-win-grid" id="derby-win-grid"></div>
+                </div>
+                <div class="derby-col derby-col-q">
+                  <h4>⚡ 连赢 QUINELLA <span>猜中冠亚军两匹马（不限先后）</span></h4>
+                  <div class="derby-quinella-grid" id="derby-quinella-grid"></div>
+                </div>
+              </div>
+              <footer class="derby-footer">
+                <div class="derby-wallet-strip">
+                  <span>🪙 随身 <b id="derby-carried">0</b></span>
+                  <span>🎯 本局已押 <b id="derby-my-bet">0</b></span>
+                  <span>🔥 全场池底 <b id="derby-pool-bet">0</b></span>
+                </div>
+                <div class="derby-chips-wrap">
+                  <span class="chip-label">筹码</span>
+                  <div class="derby-chips" id="derby-chips"></div>
+                  <button type="button" class="derby-act-btn" id="derby-rebet" disabled>🔁 续押上局</button>
+                  <button type="button" class="derby-act-btn gold" id="derby-solo-free" hidden>+100 体验币</button>
+                </div>
+                <p class="derby-status" id="derby-status" role="status"></p>
+              </footer>
+            </div>
+          </section>
           <aside class="arcade-chat" id="arcade-chat" aria-label="联机聊天" hidden>
             <button type="button" id="chat-toggle" aria-expanded="false" aria-controls="chat-panel">
               聊天 <span id="chat-unread" hidden></span>
@@ -340,6 +387,6 @@
       login.showModal();
     }
   </script>
-  <script type="module" src="js/main.js?v=8c6935d6a9"></script>
+  <script type="module" src="js/main.js?v=b4546259da"></script>
 </body>
 </html>

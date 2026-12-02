@@ -248,6 +248,27 @@ class ArcadeAudio {
     this.tone(260, 0.25, 'sawtooth', 0.09, 0.16, 140);
   }
 
+  /** 赛马开闸皇家小号吹响（经典街机马场 First Call 号角） */
+  playRaceHorn() {
+    const notes = [
+      [392, 0.11, 0],
+      [523, 0.11, 0.11],
+      [659, 0.11, 0.22],
+      [784, 0.26, 0.33],
+      [659, 0.10, 0.61],
+      [784, 0.36, 0.72],
+    ];
+    for (const [freq, dur, delay] of notes) {
+      this.tone(freq, dur, 'sawtooth', 0.065, delay);
+      this.tone(freq * 0.5, dur, 'triangle', 0.075, delay);
+    }
+  }
+
+  /** 赛马押注清脆筹码落台声 */
+  playBetChip() {
+    this.tone(1320, 0.045, 'triangle', 0.085, 0, 1760);
+  }
+
   playStackAdd(level) {
     const base = 523 * Math.pow(1.14, level);
     this.tone(base, 0.11, 'triangle', 0.11, 0, base * 1.15);
