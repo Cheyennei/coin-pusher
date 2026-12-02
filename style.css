@@ -1124,9 +1124,12 @@ body[data-location="hall"] .machine-status { display: none; }
   box-shadow: 0 6px 20px #0807107a;
   font-size: 13px;
 }
+.chat-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .chat-channel { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
 .chat-channel span { color: #e2cbc0; }
 .chat-channel select { width: 100%; min-height: 32px; padding: 4px 7px; }
+#chat-danmaku-vis { padding: 5px 8px; min-height: 32px; font-size: 12px; color: #ffd98a; background: #2a2036; white-space: nowrap; }
+#chat-danmaku-vis.muted { color: #9c8fa3; border-color: #6b5b70; }
 #chat-log {
   box-sizing: border-box;
   height: clamp(80px, 19vh, 158px);
@@ -1143,12 +1146,98 @@ body[data-location="hall"] .machine-status { display: none; }
 #chat-log strong { color: #ffcf9a; overflow-wrap: anywhere; }
 #chat-log time { color: #c6b5c4; font-size: 11px; white-space: nowrap; }
 #chat-log p { margin: 1px 0; color: #fff2e4; overflow-wrap: anywhere; white-space: pre-wrap; }
-#chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.chat-tag-dm {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 200, 87, 0.2);
+  border: 1px solid rgba(255, 200, 87, 0.55);
+  color: #ffd976;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+#chat-form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+#chat-danmaku-mode {
+  padding: 6px 8px;
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #d7c7dd;
+  background: #2b2136;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+#chat-danmaku-mode.active {
+  background: linear-gradient(180deg, #ffd166, #d97706);
+  border-color: #fff0b3;
+  color: #291600;
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.55);
+}
 #chat-message { width: 100%; min-height: 36px; padding: 7px 8px; }
 #chat-send { background: #ebbe88; border-color: #f1cc9f; color: #2d2029; font-weight: 700; }
 #chat-status { margin: 6px 0 0; color: #f4b5a2; }
+
+/* ===== 屏幕实时飘屏弹幕层（全穿透不挡投币/拖拽，GPU translate3d 丝滑移动） ===== */
+.danmaku-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  overflow: hidden;
+  pointer-events: none;
+}
+.danmaku-item {
+  position: absolute;
+  left: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font: 800 18px/1.3 "Microsoft YaHei", "PingFang SC", sans-serif;
+  letter-spacing: 0.02em;
+  text-shadow:
+    -1.5px -1.5px 0 rgba(0, 0, 0, 0.92),
+     1.5px -1.5px 0 rgba(0, 0, 0, 0.92),
+    -1.5px  1.5px 0 rgba(0, 0, 0, 0.92),
+     1.5px  1.5px 0 rgba(0, 0, 0, 0.92),
+     0 2px 8px rgba(0, 0, 0, 0.85);
+  will-change: transform;
+  animation-name: danmakuScroll;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+.danmaku-item.dm-c0 { color: #fff8e7; }
+.danmaku-item.dm-c1 { color: #ffe074; }
+.danmaku-item.dm-c2 { color: #7ceeff; }
+.danmaku-item.dm-c3 { color: #ffb4e6; }
+.danmaku-item.dm-mine {
+  background: rgba(24, 18, 8, 0.42);
+  border: 1px solid rgba(255, 212, 82, 0.65);
+}
+.danmaku-item.dm-private {
+  background: linear-gradient(90deg, rgba(95, 22, 68, 0.78), rgba(45, 16, 62, 0.78));
+  border: 1px solid rgba(255, 138, 208, 0.82);
+  box-shadow: 0 2px 12px rgba(255, 92, 168, 0.4);
+}
+.danmaku-item .dm-tag {
+  padding: 1px 6px;
+  margin-right: 2px;
+  border-radius: 999px;
+  background: rgba(255, 92, 168, 0.32);
+  color: #ffe4f3;
+  font-size: 12px;
+  font-weight: 800;
+}
+.danmaku-item .dm-author { opacity: 0.88; font-size: 0.88em; }
+@keyframes danmakuScroll {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(calc(-100% - var(--stage-w, 100vw) - 32px), 0, 0); }
+}
 @media (pointer: coarse), (max-width: 640px) {
   .arcade-chat { right: 10px; width: min(315px, calc(100% - 20px)); }
   body[data-location="hall"] .arcade-chat { bottom: max(155px, calc(env(safe-area-inset-bottom) + 152px)); }
   #chat-message { font-size: 16px; }
+  .danmaku-item { font-size: 15px; padding: 2px 8px; }
 }

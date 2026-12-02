@@ -426,7 +426,7 @@ test('hall chat broadcasts, while direct messages are delivered only to their tw
     const chat = ws => ws.nextMsg(m => m.type === 'chat_message');
     send(alice, { type: 'chat_send', text: '  大厅测试  ', request: 1, from: { name: 'bobby' } });
     const publicMessages = await Promise.all([alice, bobby, visitor].map(chat));
-    assert.ok(publicMessages.every(m => m.text === '大厅测试' && m.from.name === 'alice' && m.to === null));
+    assert.ok(publicMessages.every(m => m.text === '大厅测试' && m.from.name === 'alice' && m.to === null && !m.danmaku));
     assert.equal((await alice.nextMsg(m => m.type === 'chat_sent')).request, 1);
 
     send(alice, { type: 'chat_send', text: '发送太快', request: 2 });
@@ -434,20 +434,26 @@ test('hall chat broadcasts, while direct messages are delivered only to their tw
 
     const aliceGuest = app.arcade.guests.get(aliceWelcome.token);
     aliceGuest.lastChat = 0;
+    send(alice, { type: 'chat_send', text: '全屏弹幕起飞', danmaku: true, request: 21 });
+    const publicDanmaku = await Promise.all([alice, bobby, visitor].map(chat));
+    assert.ok(publicDanmaku.every(m => m.text === '全屏弹幕起飞' && m.danmaku === true && m.to === null));
+    assert.equal((await alice.nextMsg(m => m.type === 'chat_sent')).request, 21);
+
+    aliceGuest.lastChat = 0;
     const seenByVisitor = [];
     visitor.addEventListener('message', event => {
       if (typeof event.data === 'string') seenByVisitor.push(JSON.parse(event.data));
     });
-    send(alice, { type: 'chat_send', text: '<img src=x> 私聊', to: bobbyWelcome.self.id, request: 3 });
+    send(alice, { type: 'chat_send', text: '<img src=x> 私聊', to: bobbyWelcome.self.id, danmaku: true, request: 3 });
     const direct = await Promise.all([alice, bobby].map(chat));
-    assert.ok(direct.every(m => m.text === '<img src=x> 私聊' && m.from.name === 'alice' && m.to.name === 'bobby'));
+    assert.ok(direct.every(m => m.text === '<img src=x> 私聊' && m.from.name === 'alice' && m.to.name === 'bobby' && m.danmaku === true));
     assert.equal((await alice.nextMsg(m => m.type === 'chat_sent')).request, 3);
     send(visitor, { type: 'ping', seq: 8 });
     await visitor.nextMsg(m => m.type === 'pong' && m.seq === 8);
     assert.ok(seenByVisitor.every(m => m.type !== 'chat_message'));
 
     const [, welcome] = await login('later');
-    assert.deepEqual(welcome.chat.map(m => m.text), ['大厅测试']);
+    assert.deepEqual(welcome.chat.map(m => m.text), ['大厅测试', '全屏弹幕起飞']);
 
     aliceGuest.lastChat = 0;
     send(alice, { type: 'chat_send', text: '对方不存在', to: 5000, request: 4 });

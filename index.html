@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="hall-server" content="" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=chat1" />
+  <link rel="stylesheet" href="style.css?v=danmaku1" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -91,18 +91,23 @@
               聊天 <span id="chat-unread" hidden></span>
             </button>
             <section id="chat-panel" hidden>
-              <label class="chat-channel">
-                <span>频道</span>
-                <select id="chat-channel"><option value="">大厅</option></select>
-              </label>
+              <div class="chat-head">
+                <label class="chat-channel">
+                  <span>频道</span>
+                  <select id="chat-channel"><option value="">大厅</option></select>
+                </label>
+                <button type="button" id="chat-danmaku-vis" aria-pressed="true" title="开启或屏蔽屏幕飘屏弹幕">弹幕 开</button>
+              </div>
               <ol id="chat-log" aria-label="聊天消息" role="log" aria-live="polite" aria-relevant="additions"></ol>
               <form id="chat-form">
+                <button type="button" id="chat-danmaku-mode" aria-pressed="false" title="切换以弹幕方式在对方屏幕飘过显示">弹幕</button>
                 <input id="chat-message" type="text" aria-label="聊天内容" placeholder="发给大厅…" maxlength="240" autocomplete="off" required>
                 <button id="chat-send" type="submit">发送</button>
               </form>
               <p id="chat-status" role="status" hidden></p>
             </section>
           </aside>
+          <div class="danmaku-layer" id="danmaku-layer" aria-hidden="true"></div>
           <div class="announce-bar" id="announce-bar" aria-live="polite"></div>
           <div class="machine-status">
             <span id="machine-power" hidden>休眠 · 投币启动</span>
@@ -313,6 +318,6 @@
       login.showModal();
     }
   </script>
-  <script type="module" src="js/main.js?v=jp2"></script>
+  <script type="module" src="js/main.js?v=danmaku1"></script>
 </body>
 </html>

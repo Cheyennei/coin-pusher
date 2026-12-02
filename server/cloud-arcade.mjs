@@ -406,6 +406,7 @@ export class CloudArcade {
     }
 
     sender.lastChat = now;
+    const danmaku = message.danmaku === true;
     const chat = {
       type: 'chat_message',
       id: ++this.chatSequence,
@@ -413,6 +414,7 @@ export class CloudArcade {
       from: { id: sender.id, name: sender.displayName },
       to: target ? { id: target.id, name: target.displayName } : null,
       text,
+      ...(danmaku ? { danmaku: true } : {}),
     };
     const packet = JSON.stringify(chat);
     if (target) {

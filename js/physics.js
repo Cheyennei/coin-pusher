@@ -1,5 +1,5 @@
 import { RigidDeck, prepareDeckPhysics } from './rigid-deck.js?v=contact2';
-import { deckSeed } from './deck-seed.js?v=rigid1';
+import { deckSeed } from './deck-seed.js?v=contact2';
 import {
   CABINET,
   LAYOUT,

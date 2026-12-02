@@ -1,6 +1,8 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 
 const MESSAGE_LIMIT = 60;
+const DANMAKU_LANES = 6;
+const DANMAKU_MAX_ACTIVE = 24;
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
 export class HallChat {
@@ -15,7 +17,13 @@ export class HallChat {
     this.sendButton = document.getElementById('chat-send');
     this.status = document.getElementById('chat-status');
     this.badge = document.getElementById('chat-unread');
+    this.danmakuModeButton = document.getElementById('chat-danmaku-mode');
+    this.danmakuVisButton = document.getElementById('chat-danmaku-vis');
+    this.danmakuLayer = document.getElementById('danmaku-layer');
     this.selected = '';
+    this.danmakuMode = false;
+    this.danmakuVisible = true;
+    this.lanes = new Array(DANMAKU_LANES).fill(0);
     this.channels = new Map();
     this.players = new Map();
     this.request = 0;
@@ -26,6 +34,12 @@ export class HallChat {
     this.setOpen(!matchMedia('(pointer: coarse), (max-width: 640px)').matches);
     this.toggle.onclick = () => this.setOpen(this.panel.hidden, this.panel.hidden);
     this.channel.onchange = () => this.selectChannel(this.channel.value);
+    if (this.danmakuModeButton) {
+      this.danmakuModeButton.onclick = () => this.setDanmakuMode(!this.danmakuMode);
+    }
+    if (this.danmakuVisButton) {
+      this.danmakuVisButton.onclick = () => this.setDanmakuVisible(!this.danmakuVisible);
+    }
     this.canvas.addEventListener('contextmenu', event => this.pickPlayer(event));
     this.root.addEventListener('focusin', () => this.network.hall.clearInput());
     this.root.addEventListener('keydown', event => {
@@ -52,6 +66,37 @@ export class HallChat {
     });
   }
 
+  setDanmakuMode(enabled) {
+    this.danmakuMode = Boolean(enabled);
+    if (this.danmakuModeButton) {
+      this.danmakuModeButton.classList.toggle('active', this.danmakuMode);
+      this.danmakuModeButton.setAttribute('aria-pressed', String(this.danmakuMode));
+    }
+    this.updatePlaceholder();
+  }
+
+  setDanmakuVisible(visible) {
+    this.danmakuVisible = Boolean(visible);
+    if (this.danmakuVisButton) {
+      this.danmakuVisButton.textContent = this.danmakuVisible ? '弹幕 开' : '弹幕 关';
+      this.danmakuVisButton.classList.toggle('muted', !this.danmakuVisible);
+      this.danmakuVisButton.setAttribute('aria-pressed', String(this.danmakuVisible));
+    }
+    if (!this.danmakuVisible && this.danmakuLayer) {
+      this.danmakuLayer.replaceChildren();
+    }
+  }
+
+  updatePlaceholder() {
+    const chat = this.channels.get(this.selected);
+    const peerName = chat?.name || this.players.get(this.selected) || '';
+    if (this.danmakuMode) {
+      this.input.placeholder = this.selected ? `发私聊弹幕给 ${peerName}…` : '发飘屏弹幕给大厅…';
+    } else {
+      this.input.placeholder = this.selected ? `私聊 ${peerName}…` : '发给大厅…';
+    }
+  }
+
   connect({ token, self, chat }) {
     if (token !== this.session) {
       this.session = token;
@@ -60,6 +105,7 @@ export class HallChat {
       this.rosterKey = '';
       this.selected = '';
       this.input.value = '';
+      this.danmakuLayer?.replaceChildren();
     }
     this.selfId = self.id;
     this.root.hidden = !Array.isArray(chat);
@@ -70,6 +116,7 @@ export class HallChat {
 
   disconnect() {
     this.root.hidden = true;
+    this.danmakuLayer?.replaceChildren();
     this.finishSend();
   }
 
@@ -123,7 +170,7 @@ export class HallChat {
       this.input.value = chat.draft;
       this.selected = key;
     }
-    this.input.placeholder = key ? `私聊 ${chat.name}…` : '发给大厅…';
+    this.updatePlaceholder();
     this.setStatus('');
     if (!this.panel.hidden) chat.unread = 0;
     this.renderChannels();
@@ -162,6 +209,62 @@ export class HallChat {
     this.setOpen(true, true);
   }
 
+  /** 在游戏屏幕上方发射一条从右向左匀速飘过的实时弹幕（智能 6 泳道防重叠） */
+  spawnDanmaku(message) {
+    const layer = this.danmakuLayer;
+    if (!layer || !this.danmakuVisible) return;
+    while (layer.children.length >= DANMAKU_MAX_ACTIVE) {
+      layer.firstElementChild?.remove();
+    }
+
+    const now = performance.now();
+    let bestLane = 0;
+    for (let i = 0; i < this.lanes.length; i++) {
+      if (this.lanes[i] <= now) {
+        bestLane = i;
+        break;
+      }
+      if (this.lanes[i] < this.lanes[bestLane]) bestLane = i;
+    }
+
+    const mine = message.from.id === this.selfId;
+    const isPrivate = Boolean(message.to);
+    const el = document.createElement('div');
+    const colorClass = `dm-c${Math.abs(message.from.id || 0) % 4}`;
+    el.className = `danmaku-item ${colorClass}${mine ? ' dm-mine' : ''}${isPrivate ? ' dm-private' : ''}`;
+
+    const sender = mine ? '我' : (message.from.name || `游客 ${message.from.id}`);
+    if (isPrivate) {
+      const tag = document.createElement('span');
+      tag.className = 'dm-tag';
+      tag.textContent = mine ? `💌 私聊→${message.to.name}` : '💌 私聊';
+      el.append(tag);
+    }
+    const author = document.createElement('span');
+    author.className = 'dm-author';
+    author.textContent = `${sender}：`;
+    const body = document.createElement('span');
+    body.className = 'dm-text';
+    body.textContent = message.text;
+    el.append(author, body);
+
+    const stageW = Math.max(320, layer.clientWidth || window.innerWidth || 800);
+    const duration = Math.min(12, Math.max(6.2, 6.2 + message.text.length * 0.075));
+    const laneTopPct = 10 + bestLane * 9.5;
+    el.style.top = `${laneTopPct}%`;
+    el.style.setProperty('--stage-w', `${stageW}px`);
+    el.style.animationDuration = `${duration.toFixed(2)}s`;
+
+    // 预留该泳道防追尾间隔
+    const holdMs = Math.min(4200, Math.max(1800, 1600 + message.text.length * 55));
+    this.lanes[bestLane] = Math.max(now, this.lanes[bestLane]) + holdMs;
+
+    const cleanup = () => el.remove();
+    el.addEventListener('animationend', cleanup, { once: true });
+    setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
+    layer.append(el);
+  }
+
   receive(message, notify = true) {
     const mine = message.from.id === this.selfId;
     const peer = message.to && (mine ? message.to : message.from);
@@ -170,6 +273,10 @@ export class HallChat {
     if (chat.messages.at(-1)?.id >= message.id) return;
     chat.messages.push(message);
     if (chat.messages.length > MESSAGE_LIMIT) chat.messages.shift();
+
+    if (notify && message.danmaku) {
+      this.spawnDanmaku(message);
+    }
 
     if (key === this.selected && notify) {
       const nearBottom = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 24;
@@ -192,7 +299,14 @@ export class HallChat {
     name.textContent = message.from.id === this.selfId ? '我' : message.from.name;
     time.textContent = clock.format(message.at);
     body.textContent = message.text;
-    header.append(name, time);
+    header.append(name);
+    if (message.danmaku) {
+      const badge = document.createElement('span');
+      badge.className = 'chat-tag-dm';
+      badge.textContent = '弹幕';
+      header.append(badge);
+    }
+    header.append(time);
     row.append(header, body);
     return row;
   }
@@ -202,7 +316,8 @@ export class HallChat {
     if (!text || this.pending) return;
     const request = ++this.request;
     const to = this.selected ? Number(this.selected) : null;
-    if (!this.network.send({ type: 'chat_send', text, to, request })) {
+    const danmaku = this.danmakuMode;
+    if (!this.network.send({ type: 'chat_send', text, to, request, danmaku })) {
       this.setStatus('连接未就绪，请稍后重试');
       return;
     }
