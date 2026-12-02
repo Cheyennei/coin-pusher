@@ -290,12 +290,28 @@ export class CloudArcade {
     this.workers[unitIndex]?.postMessage({ type: 'full_request', targetToken: g.token });
   }
 
+  _accountWalletAssets(accountId) {
+    if (!accountId) return null;
+    const { balance, carried } = this.accounts.state(accountId);
+    return balance + carried;
+  }
+
+  _syncAccountAssets(accountId) {
+    const walletAssets = this._accountWalletAssets(accountId);
+    for (const guest of this.guests.values()) {
+      if (guest.accountId === accountId && guest.seat !== null) {
+        this.workers[guest.seat]?.postMessage({ type: 'occupant_assets', walletAssets });
+      }
+    }
+  }
+
   _syncWorkerOccupant(index) {
     const occ = this.occupantOf(index);
     const id = occ ? occ.id : null;
     if (this.unitCache[index].occupantId !== id) {
       this.unitCache[index].occupantId = id;
-      this.workers[index]?.postMessage({ type: 'occupant', id, playId: occ?.playId ?? null });
+      const walletAssets = occ ? this._accountWalletAssets(occ.accountId) : null;
+      this.workers[index]?.postMessage({ type: 'occupant', id, playId: occ?.playId ?? null, walletAssets });
     }
   }
 
@@ -359,6 +375,7 @@ export class CloudArcade {
         guest.ws.send(JSON.stringify({ type: 'wallet', wallet: this.wallet(guest) }));
       }
     }
+    this._syncAccountAssets(id);
   }
 
   revokeAccount(id) {

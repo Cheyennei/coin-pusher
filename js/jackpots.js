@@ -15,6 +15,33 @@ export const JACKPOT_ODDS = Object.freeze({
 });
 
 /**
+ * 基于玩家总资产（账户余额 + 随身代币 + 所坐机台币槽）的双向平滑动态概率参数：
+ * - 5000 币为分界点（1.00× 原概率）
+ * - 0 ~ 5000 币：资产越低加成越高，线性平滑至最高 1.30×
+ * - > 5000 币：资产越多衰减越明显，双曲平滑收敛至保底 0.35×（10,000 币约 0.675×）
+ */
+export const WEALTH_ODDS = Object.freeze({
+  pivot: 5000,
+  maxMult: 1.30,
+  minMult: 0.35,
+  halfSpan: 5000,
+});
+
+/**
+ * 计算玩家总资产对应的实时中奖概率乘数。
+ * 未提供或非有限数值时回退 1.0（保持原标准概率）。
+ */
+export function wealthOddsMultiplier(totalAssets = null) {
+  if (typeof totalAssets !== 'number' || !Number.isFinite(totalAssets)) return 1;
+  const assets = Math.max(0, totalAssets);
+  const { pivot, maxMult, minMult, halfSpan } = WEALTH_ODDS;
+  if (assets <= pivot) {
+    return 1 + (maxMult - 1) * (1 - assets / pivot);
+  }
+  return minMult + (1 - minMult) * (halfSpan / (halfSpan + (assets - pivot)));
+}
+
+/**
  * 根据当前 JP 奖池水位计算各档 JP 的单次 SPIN 实时概率。
  * 兼容对象 { JP1, JP2, JP3, ALL } 或顺序数组 [jp1, jp2, jp3, all]。
  */

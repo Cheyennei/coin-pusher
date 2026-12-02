@@ -591,3 +591,57 @@ test('remembered browser login survives a restart, expires after 30 idle days, a
     await rm(dir, {recursive:true, force:true});
   }
 });
+
+test('admin API reports totalAssets (balance + carried + seated tray) and dynamic wealth oddsMultiplier', async () => {
+  const code = randomBytes(18).toString('base64url');
+  const verifier = createHash('sha256').update(code).digest('hex');
+  const app = createCloudServer({ requireLogin: true, invites: { 'whale': verifier }, traySeeds: [100] });
+  const { createAdminServer } = await import('../server/admin.mjs');
+  const admin = createAdminServer(app.arcade);
+  let ws;
+  try {
+    await app.ready;
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    await new Promise(resolve => admin.listen(0, '127.0.0.1', resolve));
+    const adminPort = admin.address().port;
+    const fetchAdmin = async () => {
+      const res = await fetch(`http://127.0.0.1:${adminPort}/api/accounts`, {
+        headers: { 'X-Arcade-Admin': '1' },
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    ws = await connectWS(`ws://127.0.0.1:${app.server.address().port}/ws`);
+    ws.send(JSON.stringify({ type: 'join', login: { name: 'whale', code } }));
+    const welcome = await ws.nextMsg(m => m.type === 'welcome');
+    const guest = app.arcade.guests.get(welcome.token);
+    guest.x = -1000;
+    guest.z = 900;
+    ws.send(JSON.stringify({ type: 'sit', seat: 0 }));
+    assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, 0);
+
+    // 初始 200 余额 + 0 随身 + 100 槽币 = 300 总资产 -> 1 + 0.3 * (4700/5000) = 1.282
+    let data = await fetchAdmin();
+    let acc = data.accounts.find(a => a.name === 'whale');
+    assert.equal(acc.seatTray, 100);
+    assert.equal(acc.totalAssets, 300);
+    assert.equal(acc.oddsMultiplier, 1.282);
+    assert.equal(data.machines[0].totalAssets, 300);
+    assert.equal(data.machines[0].oddsMultiplier, 1.282);
+
+    // 后台给玩家加 9700 币 -> 总资产 10000 -> 倍率精确 0.675
+    app.arcade.accounts.change('login:whale', 9700, 0);
+    app.arcade.sendWallet('login:whale');
+    data = await fetchAdmin();
+    acc = data.accounts.find(a => a.name === 'whale');
+    assert.equal(acc.totalAssets, 10000);
+    assert.equal(acc.oddsMultiplier, 0.675);
+    assert.equal(data.machines[0].totalAssets, 10000);
+    assert.equal(data.machines[0].oddsMultiplier, 0.675);
+  } finally {
+    ws?.close();
+    await new Promise(resolve => admin.close(resolve));
+    await app.close();
+  }
+});

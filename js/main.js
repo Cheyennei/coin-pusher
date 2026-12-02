@@ -52,6 +52,7 @@ class MachineUnit {
 
     this.screen = new CenterScreen({
       getJackpots: () => this.jackpots,
+      getPlayerAssets: () => (this.game.hall?.cardCoins ?? 0) + (this.game.hall?.carriedCoins ?? 0) + this.pusher.trayCount,
       onAwardPrize: (amount, title) => {
         if (amount <= 0) return;
         // 中奖奖励硬币统一进入右上角出币口轨道队列吐出（且不参与 SPIN），并计入后台总奖励数

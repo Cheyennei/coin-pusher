@@ -59,6 +59,7 @@ function packedRotation(c) {
 const unitIndex = workerData.index;
 let occupantId = null;
 let occupantPlayId = null;
+let occupantWalletAssets = null;
 let unitRef = null;
 
 // 挂钩 audio，将本 Worker 内触发的音效转为云端事件
@@ -158,6 +159,7 @@ class WorkerMachineUnit {
         this.touch();
       },
       getJackpots: () => this.jackpots.snapshot().map((cents) => cents / 100),
+      getPlayerAssets: () => (occupantWalletAssets === null ? null : occupantWalletAssets + this.pusher.trayCount),
       claimJackpot: key => {
         const prize = this.jackpots.claim(key);
         this.record('jackpot', prize, this.spinPlayId);
@@ -710,11 +712,18 @@ parentPort.on('message', (msg) => {
   } else if (msg.type === 'occupant') {
     occupantId = msg.id;
     occupantPlayId = msg.playId;
+    occupantWalletAssets = typeof msg.walletAssets === 'number' && Number.isFinite(msg.walletAssets)
+      ? msg.walletAssets
+      : null;
     if (occupantId === null) unit.lastDropAt = -Infinity;
     else if (unit.waitingForResume) {
       unit.waitingForResume = false;
       unit.touch();
     }
+  } else if (msg.type === 'occupant_assets') {
+    occupantWalletAssets = typeof msg.walletAssets === 'number' && Number.isFinite(msg.walletAssets)
+      ? msg.walletAssets
+      : null;
   } else if (msg.type === 'full_request') {
     unit.emitFull(msg.targetToken || null);
   } else if (msg.type === 'coin_action') {

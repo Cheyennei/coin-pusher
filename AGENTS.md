@@ -198,6 +198,11 @@
    - 移除机台旁 3D 收币筐模型、筐内硬币实例渲染、二进制 `0x03` 帧及账户 `basket` 字段（加载旧 `accounts.json` 时自动将残留 `basket` 无损并入 `carried` 随身代币，零丢币）。
    - 机前「收到随身」按钮直接从币槽堆顶取币（`PusherPhysics.takeCoinsFromTray`）转入随身余额（无 1000 枚筐容上限）；自助存币机（`deposit_carried`，兼容旧消息名）直接将随身代币经旋转数币存入账户余额；大厅钱包、游玩记录与管理后台同步移除收币筐列。
 
+29. **基于玩家总资产的双向动态中奖概率机制**
+   - 在 `js/jackpots.js` 新增 `WEALTH_ODDS` 与 `wealthOddsMultiplier(totalAssets)`：以 `5000` 币为基准分界点（`1.00×`），`< 5000` 币按资产越低线性平滑加成至最高 `1.30×`，`> 5000` 币按双曲曲线平滑衰减至保底 `0.35×`（`10,000` 币 `0.675×`、`20,000` 币 `0.5125×`）。
+   - 总资产口径统一为 `账户余额 + 随身代币 + 当前所坐机台币槽硬币数`，作用于 `CenterScreen.rollBalancedGrid()` 的全部中奖项（普通连线、小玛丽、叠叠乐与动态 JP1~ALL）。
+   - 云端主线程在入座/离座及每次钱包变动时向对应机台 Worker 实时同步 `walletAssets`，Worker 叠加本机实时 `pusher.trayCount` 计算乘数；单机模式同步接入；管理后台新增「总资产」与「中奖倍率」只读列（前台不暴露）。
+
 ## 5. 多 AI 协作约定与避坑指南
 
 1. **模块版本号由脚本生成，不要手写 `?v=`**：`js/` 里的模块互相 import 时一律不带查询串，浏览器通过 `index.html` 里 `<!-- import-map:begin -->` 段的 import map 拿到按文件内容哈希生成的版本号。修改任何 `js/*.js` 或 `style.css` 后运行 `npm run versions`；`npm run check` 会在版本号过期时报错。这样服务器 Worker、测试与浏览器加载的都是同一份单例模块（以前带不同 `?v=` 会让 Node 加载两份 `audio.js`，导致联机音效丢失）。

@@ -56,7 +56,13 @@ function render() {
     const status = row.insertCell();
     status.textContent = account.online ? '在线' : statuses[account.status];
     status.classList.toggle('available', Boolean(account.online));
-    for (const value of [account.balance, account.carried]) row.insertCell().textContent = number.format(value);
+    for (const value of [account.balance, account.carried, account.totalAssets]) {
+      row.insertCell().textContent = number.format(value);
+    }
+    const multCell = row.insertCell();
+    const mult = typeof account.oddsMultiplier === 'number' ? account.oddsMultiplier : 1;
+    multCell.textContent = `${mult.toFixed(2)}×`;
+    multCell.title = account.seatTray ? `含在座机台槽币 ${number.format(account.seatTray)} 枚` : '账户余额 + 随身代币';
     const button = document.createElement('button');
     button.textContent = '管理';
     button.setAttribute('aria-label', '管理 ' + account.name);

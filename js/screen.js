@@ -11,7 +11,7 @@ import {
   drawSymbolIcon,
   drawNotchedTicketPlaque,
 } from './config.js';
-import { JACKPOT_BASE, jackpotOdds } from './jackpots.js';
+import { JACKPOT_BASE, jackpotOdds, wealthOddsMultiplier } from './jackpots.js';
 import { audio } from './audio.js';
 
 /**
@@ -134,49 +134,52 @@ export class CenterScreen {
 
   /**
    * 平衡摇奖模型：
-   * - 普通连线与小游戏保持既有比例（合计 7.7% / 次 SPIN）
-   * - JP1 / JP2 / JP3 / ALL 概率随当前奖池水位（累计投币数）线性增长至封顶；开出哪档仅该档重置回基础概率
+   * - 普通连线与小游戏基准比例合计 7.7% / 次 SPIN
+   * - JP1 / JP2 / JP3 / ALL 基准概率随当前奖池水位（累计投币数）线性增长至封顶；开出哪档仅该档重置回基础概率
+   * - 全部中奖项统一乘以玩家总资产动态乘数 wealthOddsMultiplier（5000 币以下最高 1.30×，5000 币以上平滑衰减至 0.35×）
    */
-  rollBalancedGrid(jackpots = null) {
+  rollBalancedGrid(jackpots = null, totalAssets = null) {
     const odds = jackpotOdds(jackpots ?? this.callbacks?.getJackpots?.());
+    const assets = totalAssets ?? this.callbacks?.getPlayerAssets?.();
+    const mult = wealthOddsMultiplier(assets);
     const r = Math.random();
-    let cursor = 0.051;
+    let cursor = 0.051 * mult;
     if (r < cursor) {
       const line = PAYLINES[Math.floor(Math.random() * 3)];
       return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
     }
-    cursor += 0.015;
+    cursor += 0.015 * mult;
     if (r < cursor) {
       const line = PAYLINES[3 + Math.floor(Math.random() * 2)];
       return this.buildTargetGrid([line], Math.floor(Math.random() * SYMBOLS.length));
     }
-    cursor += 0.003;
+    cursor += 0.003 * mult;
     if (r < cursor) {
       const hLine = PAYLINES[Math.floor(Math.random() * 3)];
       const dLine = PAYLINES[3 + Math.floor(Math.random() * 2)];
       return this.buildTargetGrid([hLine, dLine], Math.floor(Math.random() * SYMBOLS.length));
     }
-    cursor += 0.005;
+    cursor += 0.005 * mult;
     if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[3]], MAGICIAN_INDEX); // 左上→右下魔术师 -> 小玛丽
     }
-    cursor += 0.003;
+    cursor += 0.003 * mult;
     if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[4]], MAGICIAN_INDEX); // 右上→左下魔术师 -> 叠叠乐
     }
-    cursor += odds.JP1;
+    cursor += odds.JP1 * mult;
     if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[1]], MAGICIAN_INDEX); // 中行魔术师 -> JP1
     }
-    cursor += odds.JP2;
+    cursor += odds.JP2 * mult;
     if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[0]], MAGICIAN_INDEX); // 上行魔术师 -> JP2
     }
-    cursor += odds.JP3;
+    cursor += odds.JP3 * mult;
     if (r < cursor) {
       return this.buildTargetGrid([PAYLINES[2]], MAGICIAN_INDEX); // 下行魔术师 -> JP3
     }
-    cursor += odds.ALL;
+    cursor += odds.ALL * mult;
     if (r < cursor) {
       const sym = Math.floor(Math.random() * SYMBOLS.length);
       return new Array(9).fill(sym); // 9 格同普通图案 -> 全盘奖 ALL
