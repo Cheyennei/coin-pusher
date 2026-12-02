@@ -1,4 +1,4 @@
-import { ArcadeHall } from './hall.js?v=danmaku1';
+import { ArcadeHall } from './hall.js?v=remember1';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js?v=ledger1';
 import { MachineView } from './scene.js?v=contact2';
 import { audio } from './audio.js?v=3d34';

@@ -685,15 +685,20 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
         const prevWs = prev ? prev.ws : null;
         const key = typeof msg.accountKey === 'string' && /^[0-9a-f]{64}$/.test(msg.accountKey) ? msg.accountKey : null;
         try {
+          const restoring = !msg.login && Object.hasOwn(msg, 'loginSession');
           const accountId = msg.login
             ? arcade.accounts.authenticate(msg.login.name, msg.login.code)
-            : arcade.accounts.resume(key);
-          if (!accountId && (requireLogin || msg.login)) {
-            ws.send(JSON.stringify({ type: 'login_error', text: '账号或游戏口令不正确' }));
+            : restoring ? arcade.accounts.resumeLogin(msg.loginSession, now) : arcade.accounts.resume(key);
+          if (!accountId && (requireLogin || msg.login || restoring)) {
+            ws.send(JSON.stringify({ type: 'login_error',
+              text: restoring ? '自动登录已失效，请重新输入账号和口令' : '账号或游戏口令不正确' }));
             ws.close(1008, 'Login required');
             return;
           }
+          const loginSession = restoring ? msg.loginSession
+            : msg.login && msg.remember === true ? arcade.accounts.remember(accountId, now) : null;
           guest = arcade.join(token, ws, instance, accountId, key);
+          if (guest) guest.loginSession = loginSession;
         } catch (err) {
           console.error('Unable to open account:', err);
           ws.close(1011, 'Account storage unavailable');
@@ -711,6 +716,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           type: 'welcome',
           cloud: true,
           token: guest.token,
+          loginSession: guest.loginSession,
           self: guest.publicState(),
           wallet: arcade.wallet(guest),
           account: guest.accountId.startsWith('login:') ? guest.accountId.slice(6) : null,
@@ -727,6 +733,21 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
 
       if (!guest || guest.ws !== ws) return;
       try {
+        if (msg.type === 'logout') {
+          const loginSession = guest.loginSession;
+          if (loginSession) arcade.accounts.forgetLogin(loginSession);
+          for (const online of arcade.guests.values()) {
+            if (online !== guest && (!loginSession || online.loginSession !== loginSession)) continue;
+            online.loginSession = null;
+            const connection = online.ws;
+            online.ws = null;
+            online.expires = now;
+            connection?.send(JSON.stringify({ type: 'logged_out' }));
+            connection?.close(1000, 'Logged out');
+          }
+          arcade.expire(now);
+          return;
+        }
         const reply = arcade.handleAction(guest, msg);
         if (reply) ws.send(JSON.stringify(reply));
       } catch (err) {

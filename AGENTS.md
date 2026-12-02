@@ -30,6 +30,7 @@
 | **联机机台状态** | `$STATE_DIRECTORY/machine-1.json` 至 `machine-3.json` | 每 3 秒原子覆盖快照，SIGTERM 时完整保存。首次发布可从上一版本的联机画面导入静止机台 |
 | **游玩账本** | `$STATE_DIRECTORY/play-ledger.jsonl` | 按账号记录入座场次与奖励，保存三台机的独立总统计和共享奖池。公网静态路由不提供该文件 |
 | **公网账户预配置** | `$STATE_DIRECTORY/account-invites.json` | 账号到口令摘要的 JSON 映射，服务只补建缺失账户 |
+| **浏览器自动登录** | `remember1` | 最近一次成功进入游戏厅起 30 天，登录凭证摘要随账户写入状态目录，服务重启后可继续验证 |
 | **账户数据** | `/var/lib/coin-pusher/accounts.json` | systemd 用 `StateDirectory=coin-pusher` 提供可写目录。部署包含后台改动的版本时先更新服务单元，再切换版本并重启 |
 | **GitHub Pages 默认联机** | `wss://121.41.208.184/ws`（可在 `index.html` 的 `<meta name="hall-server">` 配置域名） | 后端默认允许 `https://cheyennei.github.io`，其他来源通过环境变量 `HALL_ORIGINS` 添加 |
 | **本机单人开发预览** | `python -m http.server 8765` → `http://localhost:8765/?solo` | 仅静态文件，直接进入单人模式 |
@@ -171,6 +172,9 @@
 21. **联机聊天飘屏弹幕功能（`v=danmaku1`）**
    - 服务端 `server/cloud-arcade.mjs` 扩展 `chat_send` / `chat_message` 协议支持布尔字段 `danmaku: true`（大厅弹幕全员屏幕飘过；私聊弹幕仅双方屏幕飘过；历史回放不触发飘屏）。
    - 前端 `js/hall-chat.js`、`index.html`、`style.css` 新增发送框左侧「弹幕」模式切换按钮（`#chat-danmaku-mode`）、顶栏「弹幕 开/关」屏蔽开关（`#chat-danmaku-vis`）与全穿透 GPU 加速 6 泳道防重叠飘屏层（`#danmaku-layer`），私聊弹幕带独立粉紫霓虹徽章并在聊天记录里标注「弹幕」标签；`tests/cloud-arcade.test.mjs` 补充大厅弹幕与私聊弹幕路由校验。
+
+22. **浏览器自动登录（`v=remember1`）**
+   - 账号登录后本浏览器记住随机凭证，最近一次成功进入游戏厅后 30 天有效。服务端只持久化摘要和有效期。大厅「退出登录」会吊销此浏览器的凭证。
 
 ## 5. 多 AI 协作约定与避坑指南
 

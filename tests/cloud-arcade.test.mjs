@@ -4,7 +4,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Accounts } from '../server/accounts.mjs';
+import { Accounts, LOGIN_IDLE_MS } from '../server/accounts.mjs';
 import { PlayLedger } from '../server/play-ledger.mjs';
 import { SERVICE } from '../js/service-layout.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
@@ -463,5 +463,64 @@ test('hall chat broadcasts, while direct messages are delivered only to their tw
   } finally {
     for (const ws of clients) ws.close();
     await app.close();
+  }
+});
+
+test('remembered browser login survives a restart, expires after 30 idle days, and can be revoked', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'coin-login-'));
+  const file = join(dir, 'accounts.json');
+  const code = randomBytes(18).toString('base64url');
+  const verifier = createHash('sha256').update(code).digest('hex');
+  const opts = { port: 0, stateFile: file, requireLogin: true, invites: { 'test-player': verifier } };
+  const clients = [];
+  let app;
+  async function start() {
+    app = createCloudServer(opts);
+    await app.ready;
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  }
+  async function login(auth) {
+    const ws = await connectWS(`ws://127.0.0.1:${app.server.address().port}/ws`);
+    clients.push(ws);
+    ws.send(JSON.stringify({ type: 'join', ...auth }));
+    return ws;
+  }
+  const welcome = ws => ws.nextMsg(m => m.type === 'welcome');
+  try {
+    await start();
+    const credentials = { login: { name: 'test-player', code }, remember: true };
+    const first = await welcome(await login(credentials));
+    const other = await welcome(await login(credentials));
+    assert.notEqual(first.loginSession, other.loginSession);
+    const accounts = app.arcade.accounts;
+    accounts.change('login:test-player', -25, 25);
+    const persisted = await readFile(file, 'utf8');
+    assert.ok(!persisted.includes(first.loginSession.split('.')[1]));
+    await app.close();
+    app = null;
+
+    await start();
+    const restored = await login({ loginSession: first.loginSession });
+    const state = await welcome(restored);
+    assert.equal(state.account, 'test-player');
+    assert.equal(state.loginSession, first.loginSession);
+    assert.deepEqual(state.wallet, { balance: 175, carried: 25, basket: 0 });
+    restored.send(JSON.stringify({ type: 'logout' }));
+    await restored.nextMsg(m => m.type === 'logged_out');
+    const revoked = await login({ loginSession: first.loginSession });
+    assert.match((await revoked.nextMsg(m => m.type === 'login_error')).text, /自动登录已失效/);
+    await welcome(await login({ loginSession: other.loginSession }));
+
+    const end = app.arcade.accounts;
+    const now = 123456789;
+    const expiring = end.remember('login:test-player', now);
+    const renewalAt = now + LOGIN_IDLE_MS - 1;
+    assert.equal(end.resumeLogin(expiring, renewalAt), 'login:test-player');
+    assert.equal(end.resumeLogin(expiring, renewalAt + LOGIN_IDLE_MS), null);
+    assert.equal(new Accounts(file).resumeLogin(expiring, renewalAt + LOGIN_IDLE_MS), null);
+  } finally {
+    for (const ws of clients) ws.close();
+    await app?.close();
+    await rm(dir, {recursive:true, force:true});
   }
 });

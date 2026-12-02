@@ -7,6 +7,7 @@ const colors = [0xb64c39, 0x3e86a1, 0x5c9475, 0x9263a2, 0xbe8536, 0x4671bb];
 const jacket = id => colors[(id - 1) % colors.length];
 const storageKey = 'magic-circus-guest-v1';
 const accountStorageKey = 'magic-circus-account-v1';
+const loginStorageKey = 'magic-circus-login-v1';
 
 function endpoint() {
   const configured = document.querySelector('meta[name="hall-server"]').content.trim();
@@ -39,6 +40,8 @@ export class HallNetwork {
     this.loginStatus = document.getElementById('login-status');
     this.loginButton = document.getElementById('btn-login');
     this.legacyButton = document.getElementById('btn-legacy-login');
+    this.logoutButton = document.getElementById('hall-logout');
+    this.logoutButton.onclick = () => this.send({ type: 'logout' });
     this.latencyLabels = document.querySelectorAll('[data-latency]');
     this.seq = 0;
     try { this.accountKey = localStorage.getItem(accountStorageKey) || ''; } catch {}
@@ -58,7 +61,14 @@ export class HallNetwork {
       if (event.persisted && this.login && !this.solo) this.connect();
     });
     if (new URLSearchParams(location.search).has('solo')) this.enterSolo();
-    else this.showLogin();
+    else {
+      let loginSession;
+      try { loginSession = localStorage.getItem(loginStorageKey); } catch {}
+      if (loginSession) {
+        this.login = { loginSession };
+        this.connect();
+      } else this.showLogin();
+    }
   }
 
   showLogin(error = '') {
@@ -82,7 +92,7 @@ export class HallNetwork {
   connect() {
     if (this.socket || !this.login) return;
     this.status.textContent = '正在连接云端游戏厅…';
-    this.loginStatus.textContent = '正在连接…';
+    this.loginStatus.textContent = this.login.loginSession ? '正在自动登录…' : '正在连接…';
     this.loginButton.disabled = this.legacyButton.disabled = true;
     let ws;
     try { ws = new WebSocket(endpoint()); } catch { this.showLogin('暂时连不上游戏厅，请重试'); return; }
@@ -90,7 +100,7 @@ export class HallNetwork {
     this.socket = ws;
     const timeout = setTimeout(() => ws.close(), 7000);
     ws.onopen = () => {
-      const auth = this.login.accountKey ? this.login : { login: this.login };
+      const auth = Object.hasOwn(this.login, 'name') ? { login: this.login, remember: true } : this.login;
       ws.send(JSON.stringify({ type: 'join', token: this.token, instance: this.instance, ...auth }));
     };
     ws.onmessage = event => {
@@ -102,10 +112,17 @@ export class HallNetwork {
       const msg = JSON.parse(event.data);
       const h = this.hall;
       const game = h.game;
-      if (msg.type === 'login_error') {
+      if (msg.type === 'login_error' || msg.type === 'logged_out') {
+        try {
+          if (this.login?.loginSession && localStorage.getItem(loginStorageKey) === this.login.loginSession) {
+            localStorage.removeItem(loginStorageKey);
+          }
+          if (msg.type === 'logged_out') sessionStorage.removeItem(storageKey);
+        } catch {}
+        if (msg.type === 'logged_out') this.token = '';
         this.login = null;
         this.stop();
-        this.showLogin(msg.text);
+        this.showLogin(msg.text || '已退出登录');
       } else if (msg.type === 'pong') {
         if (msg.seq === this.seq && this.pingSentAt) {
           this.setLatency(Math.round(performance.now() - this.pingSentAt));
@@ -116,6 +133,13 @@ export class HallNetwork {
         this.ready = true;
         this.reconnecting = false;
         this.accountName = msg.account;
+        this.logoutButton.hidden = false;
+        if (msg.loginSession) {
+          this.login = { loginSession: msg.loginSession };
+          try { localStorage.setItem(loginStorageKey, msg.loginSession); } catch {}
+        } else if (!msg.account && this.login.accountKey) {
+          try { localStorage.removeItem(loginStorageKey); } catch {}
+        }
         this.loginForm.elements.code.value = '';
         this.loginDialog.close();
         this.ping();
@@ -206,6 +230,7 @@ export class HallNetwork {
     const ws = this.socket;
     this.socket = null;
     this.ready = this.pending = this.cloud = false;
+    this.logoutButton.hidden = true;
     this.playHistory.setAvailable(false);
     this.chat.disconnect();
     this.wallet = null;

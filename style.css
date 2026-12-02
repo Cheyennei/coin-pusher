@@ -827,7 +827,7 @@ body[data-location="hall"] #hall-hud { display: block; position: absolute; inset
 .deposit-btn:disabled { opacity: .5; cursor: default; }
 
 .hall-connection { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: #cce6e1; font-size: 13px; }
-#hall-solo { background: #162b37; color: #fff1d6; border: 1px solid #998462; padding: 3px 8px; border-radius: 5px; }
+#hall-solo, #hall-logout { background: #162b37; color: #fff1d6; border: 1px solid #998462; padding: 3px 8px; border-radius: 5px; }
 #hall-interact:disabled { opacity: .55; cursor: default; }
 
 /* ===== 纯云端实时三连机看台切换条、围观底栏与全厅爆奖播报 ===== */
@@ -1019,6 +1019,7 @@ body[data-location="hall"] .cloud-switcher .unit-tab.occupied { border-color: #6
 #login-form button { cursor: pointer; }
 #login-form button:disabled { cursor: wait; opacity: .6; }
 #login-form #btn-login { margin-top: 4px; border-color: #e5ae6e; background: #ffd194; color: #281a27; font-weight: 700; }
+.login-memory { margin: 0; color: #c7b4ad; font-size: .85rem; }
 #login-status { min-height: 1.25em; margin: 0; color: #ffcbad; font-size: .85rem; }
 .latency, #machine-power { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .latency { color: #bce8d7; }

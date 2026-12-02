@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="hall-server" content="" />
   <title>魔术马戏团 · 3D 街机推币机</title>
-  <link rel="stylesheet" href="style.css?v=danmaku1" />
+  <link rel="stylesheet" href="style.css?v=remember1" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -61,7 +61,7 @@
         <div class="canvas-stage" id="canvas-stage">
           <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
           <div id="hall-hud">
-            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button></div></div></header>
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button><button type="button" id="hall-logout" hidden>退出登录</button></div></div></header>
             <div class="hall-controls"><span>WASD / 方向键移动</span></div>
             <div class="hall-prompt" aria-live="polite">
               <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
@@ -225,6 +225,7 @@
       <label>游戏口令<input name="code" type="password" autocomplete="current-password" maxlength="96" required></label>
       <button type="submit" id="btn-login" disabled>登录游戏厅</button>
       <button type="button" id="btn-legacy-login" hidden>使用此浏览器的旧账户</button>
+      <p class="login-memory">此浏览器会记住登录，连续 30 天未进入后需重新登录。</p>
       <p id="login-status" role="status"></p>
     </form>
   </dialog>
@@ -318,6 +319,6 @@
       login.showModal();
     }
   </script>
-  <script type="module" src="js/main.js?v=danmaku1"></script>
+  <script type="module" src="js/main.js?v=remember1"></script>
 </body>
 </html>

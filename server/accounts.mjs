@@ -1,9 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const INITIAL_COINS = 200;
 export const BASKET_LIMIT = 1000;
+export const LOGIN_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function sessionKey(token) {
+  const match = typeof token === 'string' && /^([a-z0-9_-]{3,32})\.([A-Za-z0-9_-]{43})$/.exec(token);
+  if (!match) return null;
+  return { id: 'login:' + match[1], digest: createHash('sha256').update(match[2]).digest('hex') };
+}
 
 export class Accounts {
   constructor(file) {
@@ -47,6 +54,39 @@ export class Accounts {
     if (!account?.verifier) return null;
     return timingSafeEqual(Buffer.from(account.verifier, 'hex'),
       createHash('sha256').update(code.trim()).digest()) ? id : null;
+  }
+
+  remember(id, now = Date.now()) {
+    const token = id.slice(6) + '.' + randomBytes(32).toString('base64url');
+    const { digest } = sessionKey(token);
+    const account = this.state(id);
+    const sessions = Object.fromEntries(Object.entries(account.sessions ?? {})
+      .filter(([, expires]) => expires > now));
+    sessions[digest] = now + LOGIN_IDLE_MS;
+    this.write(id, { ...account, sessions });
+    return token;
+  }
+
+  resumeLogin(token, now = Date.now()) {
+    const key = sessionKey(token);
+    if (!key) return null;
+    const { id, digest } = key;
+    const account = this.state(id);
+    if (!(account?.sessions?.[digest] > now)) return null;
+    const sessions = { ...account.sessions, [digest]: now + LOGIN_IDLE_MS };
+    this.write(id, { ...account, sessions });
+    return id;
+  }
+
+  forgetLogin(token) {
+    const key = sessionKey(token);
+    if (!key) return;
+    const { id, digest } = key;
+    const account = this.state(id);
+    if (!account?.sessions?.[digest]) return;
+    const sessions = { ...account.sessions };
+    delete sessions[digest];
+    this.write(id, { ...account, sessions });
   }
 
   state(id) {
