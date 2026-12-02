@@ -330,20 +330,20 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
 
   // 1. 皇家基座与胡桃木包铜沙盘台体（总宽 1520，深 980，台面高 472）
   addMesh(staticDecor, cube, darkBase, 0, 36, 0, 1400, 72, 860);
-  addMesh(staticDecor, brass, 0, 76, 0, 1424, 12, 884);
-  addMesh(staticDecor, walnut, 0, 262, 0, 1460, 360, 920);
-  addMesh(staticDecor, darkBase, 0, 456, 0, 1536, 36, 996);
-  addMesh(staticDecor, brass, 0, 476, 0, 1554, 10, 1014);
+  addMesh(staticDecor, cube, brass, 0, 76, 0, 1424, 12, 884);
+  addMesh(staticDecor, cube, walnut, 0, 262, 0, 1460, 360, 920);
+  addMesh(staticDecor, cube, darkBase, 0, 456, 0, 1536, 36, 996);
+  addMesh(staticDecor, cube, brass, 0, 476, 0, 1554, 10, 1014);
 
   // 四边胡桃木扶手护舷 + 黄铜包角 + 暖金灯带
-  addMesh(staticDecor, walnut, 0, 492, 482, 1540, 30, 52);
-  addMesh(staticDecor, walnut, 0, 492, -482, 1540, 30, 52);
-  addMesh(staticDecor, walnut, -748, 492, 0, 52, 30, 920);
-  addMesh(staticDecor, walnut, 748, 492, 0, 52, 30, 920);
-  addMesh(staticDecor, neonGold, 0, 438, 463, 1420, 6, 6);
-  addMesh(staticDecor, neonGold, 0, 438, -463, 1420, 6, 6);
-  addMesh(staticDecor, neonGold, -733, 438, 0, 6, 6, 860);
-  addMesh(staticDecor, neonGold, 733, 438, 0, 6, 6, 860);
+  addMesh(staticDecor, cube, walnut, 0, 492, 482, 1540, 30, 52);
+  addMesh(staticDecor, cube, walnut, 0, 492, -482, 1540, 30, 52);
+  addMesh(staticDecor, cube, walnut, -748, 492, 0, 52, 30, 920);
+  addMesh(staticDecor, cube, walnut, 748, 492, 0, 52, 30, 920);
+  addMesh(staticDecor, cube, neonGold, 0, 438, 463, 1420, 6, 6);
+  addMesh(staticDecor, cube, neonGold, 0, 438, -463, 1420, 6, 6);
+  addMesh(staticDecor, cube, neonGold, -733, 438, 0, 6, 6, 860);
+  addMesh(staticDecor, cube, neonGold, 733, 438, 0, 6, 6, 860);
 
   // 2. 跑道与绿茵场平面
   const turfTex = buildTurfTexture();
@@ -370,7 +370,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   addMesh(staticDecor, cyl, brass, archX, TRACK_Y + 62, zInner, 5, 124, 5);
   addMesh(staticDecor, cyl, brass, archX, TRACK_Y + 62, zOuter, 5, 124, 5);
   addMesh(staticDecor, cube, crimson, archX, TRACK_Y + 118, zMid, 16, 22, archSpan + 18);
-  addMesh(staticDecor, brass, archX, TRACK_Y + 131, zMid, 20, 5, archSpan + 24);
+  addMesh(staticDecor, cube, brass, archX, TRACK_Y + 131, zMid, 20, 5, archSpan + 24);
   const finishBannerTex = makeCanvasTex(256, 48, (ctx, w, h) => {
     ctx.fillStyle = '#7f1d1d';
     ctx.fillRect(0, 0, w, h);
@@ -416,10 +416,10 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   tower.position.set(0, TRACK_Y, 0);
   group.add(tower);
   addMesh(tower, cyl, darkBase, 0, 16, 0, 105, 32, 105);
-  addMesh(tower, brass, 0, 35, 0, 112, 6, 112);
-  addMesh(tower, walnut, 0, 115, 0, 148, 155, 148);
-  addMesh(tower, darkBase, 0, 228, 0, 246, 112, 246);
-  addMesh(tower, brass, 0, 288, 0, 260, 10, 260);
+  addMesh(tower, cyl, brass, 0, 35, 0, 112, 6, 112);
+  addMesh(tower, cube, walnut, 0, 115, 0, 148, 155, 148);
+  addMesh(tower, cube, darkBase, 0, 228, 0, 246, 112, 246);
+  addMesh(tower, cube, brass, 0, 288, 0, 260, 10, 260);
 
   // 塔顶旋转立体黄金皇冠
   const crown = new T.Group();
@@ -462,9 +462,9 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   ];
   for (const [sx, sz] of stoolCoords) {
     addMesh(staticDecor, cyl, darkBase, sx, 15, sz, 112, 28, 112);
-    addMesh(staticDecor, brass, sx, 190, sz, 26, 330, 26);
-    addMesh(staticDecor, brass, sx, 355, sz, 120, 16, 120);
-    addMesh(staticDecor, crimson, sx, 382, sz, 124, 42, 124);
+    addMesh(staticDecor, cyl, brass, sx, 190, sz, 26, 330, 26);
+    addMesh(staticDecor, cyl, brass, sx, 355, sz, 120, 16, 120);
+    addMesh(staticDecor, cyl, crimson, sx, 382, sz, 124, 42, 124);
   }
 
   // 正面皇家赛马铭牌

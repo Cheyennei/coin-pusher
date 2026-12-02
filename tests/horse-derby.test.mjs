@@ -233,3 +233,35 @@ test('CloudArcade multiplayer derby syncs bets, enforces proximity, grows jackpo
     await app.close();
   }
 });
+
+test('makeHorseDerbyTable builds 3D meshes and animates betting, racing, and result states cleanly', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => new Proxy({}, {
+        get: (_t, p) => (p === 'createLinearGradient' || p === 'createRadialGradient'
+          ? () => ({ addColorStop() {} })
+          : () => ({ width: 12 })),
+      }),
+    }),
+  };
+  try {
+    const T = await import('../vendor/three-0.180.0/three.module.min.js');
+    const { makeHorseDerbyTable } = await import('../js/derby-world.js');
+    const room = new T.Group();
+    const obstacles = [];
+    const table = makeHorseDerbyTable(room, obstacles, { x: 0, z: 3380, reach: 1120 }, false);
+    assert.equal(obstacles.length, 1);
+
+    const eng = new HorseDerbyEngine({ rng: makeSeededRng(2026) });
+    table.update(eng.publicState(Date.now()), 1.0);
+    eng.startRacing(Date.now(), [4, 1]);
+    table.update({ ...eng.publicState(Date.now()), liveElapsedMs: 6000 }, 2.5);
+    eng.finishRaceAndSettle(Date.now());
+    table.update(eng.publicState(Date.now()), 4.0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
