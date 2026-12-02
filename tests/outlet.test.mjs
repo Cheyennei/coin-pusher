@@ -27,6 +27,7 @@ test('payouts enter the tray with forward travel and land at different depths', 
   let credited = 0;
   const p = emptyMachine({ onCoinCollected: n => credited += n });
   const firstLandings = [];
+  let collected = 0;
   // Drain after each delivery to measure the throw without interference from the pile.
   for (let i = 0; i < 40; i++) {
     p.dispenserQueue++;
@@ -35,11 +36,13 @@ test('payouts enter the tray with forward travel and land at different depths', 
     assert.ok(c.y > CABINET.outletDepth + p.R + 35 && c.y <= CABINET.trayFront - p.R);
     assert.ok(Math.abs(c.x) <= CABINET.trayHalfWidth - p.R);
     firstLandings.push(c.y);
-    assert.equal(p.collectTrayToBasket(1), 1);
+    const taken = p.takeCoinsFromTray(1);
+    assert.equal(taken, 1);
+    collected += taken;
   }
   assert.ok(Math.max(...firstLandings) - Math.min(...firstLandings) > 35);
   assert.equal(credited, 40);
-  assert.equal(p.basketCoins.length, 40);
+  assert.equal(collected, 40);
 });
 
 test('a tall pile clears automatically and every queued coin arrives exactly once', () => {
@@ -70,12 +73,13 @@ test('a full tray holds unpaid coins while time advances and resumes after colle
   assert.ok(p.outletJammed && p.pusherTime > 1.9);
   assert.equal(p.dispenserQueue, 12);
   assert.equal(credited, 0);
+  let carried = 0;
   for (let i = 0; i < 1500; i++) {
-    if (i % 4 === 0 && p.basketCoins.length < p.basketCapacity()) p.collectTrayToBasket(3);
+    if (i % 4 === 0 && p.trayCount > 0) carried += p.takeCoinsFromTray(3);
     p.update(1/60);
   }
   assert.equal(credited, 12);
   assert.equal(p.dispenserQueue, 0);
-  assert.equal(p.trayCount + p.basketCoins.length, starting + 12);
+  assert.equal(p.trayCount + carried, starting + 12);
   assert.equal(p.trayGrid.flat().length, p.trayCount);
 });

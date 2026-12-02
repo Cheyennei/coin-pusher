@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, LOGIN_IDLE_MS } from '../server/accounts.mjs';
 import { PlayLedger } from '../server/play-ledger.mjs';
 import { SERVICE } from '../js/service-layout.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
+import { createAdminServer } from '../server/admin.mjs';
 
 function connectWS(url) {
   return new Promise((resolve, reject) => {
@@ -49,6 +50,66 @@ function connectWS(url) {
   });
 }
 
+test('private admin manages player accounts, revokes sessions, and preserves deletion on restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcade-admin-'));
+  const stateFile = join(dir, 'accounts.json');
+  const app = createCloudServer({ port: 0, stateFile, requireLogin: true });
+  const admin = createAdminServer(app.arcade);
+  await app.ready;
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => admin.listen(0, '127.0.0.1', resolve));
+  const game = `127.0.0.1:${app.server.address().port}`;
+  const api = `http://127.0.0.1:${admin.address().port}/api/accounts`;
+  const headers = { 'X-Arcade-Admin': '1' };
+  const manage = (action, fields = {}) => fetch(api, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, name: 'new-player', ...fields }),
+  });
+  const verify = async (action, fields) => {
+    const response = await manage(action, fields);
+    assert.equal(response.status, 200, await response.text());
+  };
+  try {
+    assert.equal((await fetch('http://' + game + '/api/accounts', { headers })).status, 403);
+    assert.equal((await fetch(api)).status, 403);
+    assert.equal((await fetch(api, { headers: { ...headers, Origin: 'https://elsewhere.invalid' } })).status, 403);
+    await verify('create', { password: 'first-password', label: '柜台登记' });
+    assert.equal((await manage('create', { password: 'duplicate-password' })).status, 400);
+    const player = await connectWS('ws://' + game + '/ws');
+    player.send(JSON.stringify({ type: 'join', login: { name: 'new-player', code: 'first-password' }, remember: true }));
+    const { loginSession } = await player.nextMsg(m => m.type === 'welcome');
+    await verify('profile', { label: '已核对' });
+    await verify('balance', { delta: 40, reason: '柜台补发' });
+    assert.equal((await player.nextMsg(m => m.type === 'wallet')).wallet.balance, 240);
+    assert.equal((await manage('balance', { delta: -241, reason: '超出余额' })).status, 400);
+    const entry = (await (await fetch(api, { headers })).json()).accounts[0];
+    assert.equal(entry.label, '已核对');
+    assert.equal(entry.online, 1);
+    assert.equal(entry.activity[0].reason, '柜台补发');
+    assert.ok(!('credential' in entry) && !('sessions' in entry));
+    await verify('password', { password: 'second-password' });
+    await player.nextMsg(m => m.type === 'logged_out');
+    assert.equal(app.arcade.accounts.resumeLogin(loginSession), null);
+    assert.equal(await app.arcade.accounts.authenticate('new-player', 'first-password'), null);
+    await verify('disable');
+    assert.equal(await app.arcade.accounts.authenticate('new-player', 'second-password'), null);
+    await verify('enable');
+    assert.equal(await app.arcade.accounts.authenticate('new-player', 'second-password'), 'login:new-player');
+    assert.equal((await manage('delete', { confirm: '' })).status, 400);
+    await verify('delete', { confirm: 'new-player' });
+    const reopened = new Accounts(stateFile);
+    reopened.register('new-player', createHash('sha256').update('legacy-seed').digest('hex'));
+    assert.equal(await reopened.authenticate('new-player', 'second-password'), null);
+    assert.equal(reopened.adminAccounts()[0].status, 'deleted');
+    await verify('enable');
+    assert.equal(app.arcade.accounts.adminAccounts()[0].balance, 240);
+  } finally {
+    await new Promise(resolve => admin.close(resolve));
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('multi-core cloud arcade streams binary delta frames, blocks unauthorized cmds, and broadcasts jackpots', async () => {
   const app = createCloudServer({ host: '127.0.0.1', port: 0, allowDebug: true });
   await app.ready;
@@ -68,7 +129,7 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     assert.ok(w1.machines.every(m => m.meta.st[9] === 0));
     const trayInit = await ws1.nextMsg((m) => m._bin && m.view.getUint8(0) === 0x02 && m.view.getUint8(1) === 0);
     assert.equal(trayInit.view.getUint16(6, true), 0);
-    assert.deepEqual(w1.wallet, { balance: 200, carried: 0, basket: 0 });
+    assert.deepEqual(w1.wallet, { balance: 200, carried: 0 });
 
     ws2.send(JSON.stringify({ type: 'join', token: '', instance: 'p2' }));
     const w2 = await ws2.nextMsg((m) => !m._bin && m.type === 'welcome');
@@ -85,7 +146,7 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     await ws1.nextMsg(m => m.type === 'service_error');
     ws1.send(JSON.stringify({ type: 'withdraw', amount: 50 }));
     assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
-      { balance: 150, carried: 50, basket: 0 });
+      { balance: 150, carried: 50 });
     await ws1.nextMsg(m => m.type === 'withdrawn');
     g1.x = -1000; g1.z = 900;
     ws1.send(JSON.stringify({ type: 'sit', seat: 0 }));
@@ -130,22 +191,22 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     assert.match(annTick.ann[0].text, /1 号机/);
     app.arcade.workers[0].postMessage({ type: 'restore_coins', count: 3 });
     ws1.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'collect', payload: { count: 3 } }));
-    const received = await ws1.nextMsg(m => m.type === 'wallet' && m.wallet.basket === 3);
-    assert.deepEqual(received.wallet, { balance: 150, carried: 49, basket: 3 });
-    assert.equal(app.arcade.wallet(app.arcade.guests.get(w2.token)).basket, 0);
+    const received = await ws1.nextMsg(m => m.type === 'wallet' && m.wallet.carried === 52);
+    assert.deepEqual(received.wallet, { balance: 150, carried: 52 });
+    assert.equal(app.arcade.wallet(app.arcade.guests.get(w2.token)).carried, 0);
 
-    // 离座后状态完整保留
+    // 离座后状态完整保留，存币机直接从随身全部存入账户
     ws1.send(JSON.stringify({ type: 'stand' }));
     const stood = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
     assert.equal(stood.seat, null);
-    ws1.send(JSON.stringify({ type: 'drain_basket' }));
+    ws1.send(JSON.stringify({ type: 'deposit_carried' }));
     await ws1.nextMsg(m => m.type === 'service_error');
     g1.x = SERVICE.deposit.x;
     g1.z = SERVICE.deposit.z + 300;
-    ws1.send(JSON.stringify({ type: 'drain_basket' }));
+    ws1.send(JSON.stringify({ type: 'deposit_carried' }));
     assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
-      { balance: 153, carried: 49, basket: 0 });
-    assert.equal((await ws1.nextMsg(m => m.type === 'basket_drained')).amount, 3);
+      { balance: 202, carried: 0 });
+    assert.equal((await ws1.nextMsg(m => m.type === 'deposited')).amount, 52);
     assert.ok(app.arcade.unitCache[0].totalInserted >= 1);
   } finally {
     ws1?.close();
@@ -197,14 +258,20 @@ test('account balance persists across server instances and is private', async ()
     const key = randomBytes(32).toString('hex');
     let store = new Accounts(file);
     const first = store.open(key);
-    assert.deepEqual(store.state(first), { balance: 200, carried: 0, basket: 0 });
+    assert.deepEqual(store.state(first), { balance: 200, carried: 0 });
     store.change(first, -25, 25);
-    store.change(first, 0, -1, 3);
+    store.change(first, 0, 2);
     store = new Accounts(file);
     assert.equal(store.open(key), first);
-    assert.deepEqual(store.state(first), { balance: 175, carried: 24, basket: 3 });
+    assert.deepEqual(store.state(first), { balance: 175, carried: 27 });
     const other = store.open(randomBytes(32).toString('hex'));
-    assert.deepEqual(store.state(other), { balance: 200, carried: 0, basket: 0 });
+    assert.deepEqual(store.state(other), { balance: 200, carried: 0 });
+
+    // 验证旧版 accounts.json 中残留的 basket 自动无损并入 carried
+    const legacyFile = join(dir, 'legacy-accounts.json');
+    await writeFile(legacyFile, JSON.stringify({ [first]: { balance: 120, carried: 10, basket: 15 } }));
+    const migrated = new Accounts(legacyFile);
+    assert.deepEqual(migrated.state(first), { balance: 120, carried: 25 });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -231,7 +298,7 @@ test('login gates the lobby and echoes latency probes for authenticated accounts
     const accepted = await join({ login: { name: 'test-player', code } });
     const welcome = await accepted.nextMsg(m => m.type === 'welcome');
     assert.equal(welcome.account, 'test-player');
-    assert.deepEqual(welcome.wallet, { balance: 200, carried: 0, basket: 0 });
+    assert.deepEqual(welcome.wallet, { balance: 200, carried: 0 });
     accepted.send(JSON.stringify({ type: 'ping', seq: 37 }));
     assert.deepEqual(await accepted.nextMsg(m => m.type === 'pong'), { type: 'pong', seq: 37 });
     const forged = await join({ token: welcome.token, login: { name: 'test-player', code: 'wrong' } });
@@ -242,7 +309,7 @@ test('login gates the lobby and echoes latency probes for authenticated accounts
     app.arcade.accounts.change(app.arcade.accounts.open(legacyKey), -17, 17);
     const legacy = await join({ accountKey: legacyKey });
     assert.deepEqual((await legacy.nextMsg(m => m.type === 'welcome')).wallet,
-      { balance: 183, carried: 17, basket: 0 });
+      { balance: 183, carried: 17 });
   } finally {
     for (const ws of clients) ws.close();
     await app.close();
@@ -271,14 +338,14 @@ test('tray coins can be replayed with no carried coins, and take priority during
     drop();
     await ws.nextMsg(m => m.type === 'cloud_tick' && m.u.some(u => u.i === 0 && u.meta?.st[0] === 1));
     assert.equal(machine.trayCount, 1);
-    assert.deepEqual(app.arcade.wallet(guest), { balance: 200, carried: 0, basket: 0 });
+    assert.deepEqual(app.arcade.wallet(guest), { balance: 200, carried: 0 });
 
     app.arcade.accounts.change(guest.accountId, -1, 1);
     drop();
     drop();
     await ws.nextMsg(m => m.type === 'cloud_tick' && m.u.some(u => u.i === 0 && u.meta?.st[0] === 3));
     assert.equal(machine.trayCount, 0);
-    assert.deepEqual(app.arcade.wallet(guest), { balance: 199, carried: 0, basket: 0 });
+    assert.deepEqual(app.arcade.wallet(guest), { balance: 199, carried: 0 });
 
     drop();
     assert.equal((await ws.nextMsg(m => m.type === 'drop_unfunded')).unit, 0);
@@ -504,7 +571,7 @@ test('remembered browser login survives a restart, expires after 30 idle days, a
     const state = await welcome(restored);
     assert.equal(state.account, 'test-player');
     assert.equal(state.loginSession, first.loginSession);
-    assert.deepEqual(state.wallet, { balance: 175, carried: 25, basket: 0 });
+    assert.deepEqual(state.wallet, { balance: 175, carried: 25 });
     restored.send(JSON.stringify({ type: 'logout' }));
     await restored.nextMsg(m => m.type === 'logged_out');
     const revoked = await login({ loginSession: first.loginSession });

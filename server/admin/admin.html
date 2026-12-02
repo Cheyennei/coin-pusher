@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>星光游戏厅 · 管理后台</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="brand">星光游戏厅</p><h1>管理后台</h1></div>
+      <button class="primary" id="create">新增账户</button>
+    </header>
+    <section class="overview" aria-label="游戏厅概况">
+      <div><span>有效账户</span><b id="active-total">—</b></div>
+      <div><span>当前在线账户</span><b id="online-total">—</b></div>
+      <div><span>正常连接的机台</span><b id="machine-total">—</b></div>
+      <div><span>机台占用</span><b id="seat-total">—</b></div>
+    </section>
+    <section class="directory" aria-labelledby="accounts">
+      <div class="toolbar">
+        <h2 id="accounts">玩家账户</h2>
+        <input type="search" id="search" placeholder="搜索账号或备注" aria-label="搜索账号或备注">
+        <select id="filter" aria-label="账户状态">
+          <option value="current">当前账户</option><option value="active">启用</option>
+          <option value="disabled">停用</option><option value="deleted">已删除</option>
+        </select>
+        <button id="refresh">刷新</button>
+      </div>
+      <p id="status" class="status" role="status"></p>
+      <div class="scroll-table"><table>
+        <thead><tr><th scope="col">账号 / 备注</th><th scope="col">状态</th><th scope="col">账户余额</th><th scope="col">随身</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+    </section>
+  </main>
+  <dialog id="account-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header"><h2 id="dialog-title"></h2><form method="dialog"><button aria-label="关闭">✕</button></form></div>
+    <form id="edit">
+      <label id="name-group">账号<input name="name" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\-]{3,32}" autocomplete="off" required></label>
+      <label id="action-group" hidden>操作<select name="action"></select></label>
+      <label id="password-group" hidden>新密码<input name="password" type="password" minlength="8" maxlength="96" autocomplete="new-password"></label>
+      <label id="label-group" hidden>备注<input name="label" maxlength="48" autocomplete="off"></label>
+      <label id="delta-group" hidden>增减代币<input name="delta" type="number" step="1" min="-1000000" max="1000000" placeholder="例如 50 或 -20"></label>
+      <label id="reason-group" hidden>调整原因<input name="reason" maxlength="100"></label>
+      <label id="confirm-group" hidden>输入账号确认删除<input name="confirm" autocomplete="off"></label>
+      <p id="operation-help"></p>
+      <p id="form-status" role="status"></p>
+      <button type="submit" class="primary" id="submit">保存</button>
+    </form>
+    <details id="history"><summary>近期管理记录</summary><ol id="activity"></ol></details>
+  </dialog>
+</body>
+</html>

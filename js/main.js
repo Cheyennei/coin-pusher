@@ -44,7 +44,7 @@ class MachineUnit {
       },
       onOutletJam: (jam) => {
         this.toast(jam
-          ? '⛔ 出币口被币堆堵住了！把币收进收币筐腾出空间'
+          ? '⛔ 出币口被币堆堵住了！把槽里的币收到随身腾出空间'
           : '✅ 币堆已降下，出币口恢复出币');
         if (this.isActive) game.syncJamPanel();
       },
@@ -287,16 +287,6 @@ class MachineUnit {
       p.trayRevision = snap.tray.rev;
     }
 
-    if (snap.basket) {
-      const d = snap.basket.d;
-      const arr = new Array(d.length / 5);
-      for (let i = 0, k = 0; i < d.length; i += 5, k++) {
-        arr[k] = { x: d[i] / 10, y: d[i + 1] / 10, z: d[i + 2] / 10, rot: d[i + 3] / 100, tint: d[i + 4] === 1 ? 'silver' : 'gold' };
-      }
-      p.basketCoins = arr;
-      if (this.game.hall) this.game.hall.updateWallet();
-    }
-
     if (Array.isArray(snap.ev)) {
       const viewing = this.isActive;
       for (const ev of snap.ev) {
@@ -318,8 +308,8 @@ class MachineUnit {
     const b = this.board;
     const p = this.pusher;
 
-    if (type === 0x02 || type === 0x03) {
-      // 静态币槽 (0x02) 或收币筐 (0x03)
+    if (type === 0x02) {
+      // 静态币槽 (0x02)
       const rev = view.getUint32(2, true);
       const count = view.getUint16(6, true);
       const arr = new Array(count);
@@ -334,13 +324,8 @@ class MachineUnit {
         };
         o += 8;
       }
-      if (type === 0x02) {
-        p.trayCoins = arr;
-        p.trayRevision = rev;
-      } else {
-        p.basketCoins = arr;
-        if (this.game.hall) this.game.hall.updateWallet();
-      }
+      p.trayCoins = arr;
+      p.trayRevision = rev;
       return;
     }
 
@@ -655,7 +640,7 @@ class CoinPusherGame {
     if (online && !this.hall.network.allowDebug) {
       document.getElementById('debug-card').classList.add('collapsed');
     }
-    document.getElementById('carried-stat').hidden = !this.hall?.network?.wallet;
+    document.getElementById('carried-stat').hidden = false;
     if (spectating) document.body.dataset.spectating = '1';
     else delete document.body.dataset.spectating;
 
@@ -756,28 +741,27 @@ class CoinPusherGame {
       return;
     }
     const p = this.pusher;
-    const basket = this.hall.network.wallet?.basket ?? p.basketCoins.length;
-    const full = basket >= (this.hall.network.wallet ? 1000 : p.basketCapacity());
-    const status = p.outletJammed ? '出币口受阻' : full ? '收币筐已满' : '机前收币槽';
-    const state = [p.trayCount, basket, this.collecting, status].join('/');
+    const carried = this.hall.carriedCount();
+    const status = p.outletJammed ? '出币口受阻' : '机前收币槽';
+    const state = [p.trayCount, carried, this.collecting, status].join('/');
     if (state === this.collectPanelState) return;
     this.collectPanelState = state;
     panel.classList.toggle('blocked', p.outletJammed);
     panel.querySelector('.jam-title').textContent = status;
-    document.getElementById('collect-progress').textContent = `槽内 ${p.trayCount} · 筐内 ${basket}`;
+    document.getElementById('collect-progress').textContent = `槽内 ${p.trayCount} · 随身 ${carried}`;
     const btn = document.getElementById('btn-collect');
-    btn.disabled = !this.collecting && (!p.trayCount || full);
+    btn.disabled = !this.collecting && !p.trayCount;
     btn.classList.toggle('collecting', this.collecting);
     btn.setAttribute('aria-pressed', String(this.collecting));
-    btn.querySelector('span').textContent = this.collecting ? '暂停收币' : '收币进筐';
+    btn.querySelector('span').textContent = this.collecting ? '暂停收币' : '收到随身';
   }
 
-  /** 开始/停止自动收币：每 0.06 秒把币槽顶上的币捡进筐 */
+  /** 开始/停止自动收币：每 0.06 秒把币槽顶上的币直接收到随身 */
   toggleCollect() {
     if (!this.hall.playing || this.isSpectating) return;
     this.collecting = !this.collecting;
     this.collectTimer = 0;
-    this.showToast(this.collecting ? '🧺 正在把币槽里的币收进收币筐…' : '🧺 已停止收币');
+    this.showToast(this.collecting ? '🪙 正在把槽里的币收到随身…' : '🪙 已停止收币');
     this.syncJamPanel();
   }
 
@@ -788,19 +772,21 @@ class CoinPusherGame {
     const step = 0.06;
     while (this.collectTimer >= step) {
       this.collectTimer -= step;
-      const wallet = this.hall.network.wallet;
-      const free = wallet ? 1000 - wallet.basket : p.basketCapacity() - p.basketCoins.length;
-      if (free <= 0 || !p.trayCoins.length) {
+      if (!p.trayCoins.length) {
         this.collecting = false;
-        this.showToast(free <= 0 ? '🧺 收币筐已装满，请先到存币机存币' : '🧺 币槽里的币已全部收进筐中');
+        this.showToast('🪙 币槽里的币已全部收到随身');
         this.syncJamPanel();
         break;
       }
       if (this.cloudMode) {
         this.hall.network.sendCmd(this.active.index, 'collect', { count: 3 });
       } else {
-        p.collectTrayToBasket(3);
-        audio.playCoinCollected();
+        const taken = p.takeCoinsFromTray(3);
+        if (taken > 0) {
+          this.hall.carriedCoins += taken;
+          this.hall.updateWallet();
+          audio.playCoinCollected();
+        }
       }
     }
     this.syncJamPanel();
@@ -996,16 +982,21 @@ class CoinPusherGame {
       return;
     }
 
-    if (this.pusher.trayCount <= 0) {
-      this.showToast('硬币槽已空！点击左下角「+100 补币」补充硬币槽');
+    if (this.pusher.trayCount > 0) {
+      // 从币槽币堆顶取走一枚实体币投入
+      this.pusher.takeCoinFromTray();
+    } else if (this.hall.carriedCoins > 0) {
+      // 槽空时自动消耗随身代币投入
+      this.hall.carriedCoins--;
+      this.hall.updateWallet();
+    } else {
+      this.showToast('硬币槽和随身都已空！点击左下角「+100 补币」补充硬币槽');
       this.autoDrop = false;
       document.getElementById('btn-auto').classList.remove('active');
       document.getElementById('auto-status').textContent = '关闭';
       return;
     }
 
-    // 从币槽币堆顶取走一枚实体币投入；每投一个币随机给一个 JP 位累计 0.5±0.2（不显示小数）
-    this.pusher.takeCoinFromTray();
     this.totalInserted++;
     this.active.accrueJackpot();
     this.active.lastDropAt = performance.now();
@@ -1058,7 +1049,7 @@ class CoinPusherGame {
 
   updateHUD() {
     document.getElementById('ui-credits').textContent = this.credits;
-    document.getElementById('ui-carried').textContent = this.hall.network.wallet?.carried ?? 0;
+    document.getElementById('ui-carried').textContent = this.hall.carriedCount();
     document.getElementById('ui-won').textContent = this.totalCollected;
     const lostEl = document.getElementById('ui-lost');
     if (lostEl) lostEl.textContent = this.totalSideLost;

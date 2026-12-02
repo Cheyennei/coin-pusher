@@ -7,7 +7,7 @@ const BOARD_FIELDS = [
   'outRound', 'outWarmup', 'outPaused', 'holeFlash', 'allHolesActive', 'relightTimer', 'payoutQueue', 'payoutTimer',
 ];
 const PUSHER_FIELDS = [
-  'pusherTime', 'pusherPhase', 'pusherY', 'prevPusherY', 'deckRemainder', 'fallingCoins', 'basketCoins',
+  'pusherTime', 'pusherPhase', 'pusherY', 'prevPusherY', 'deckRemainder', 'fallingCoins',
   'pickupCoins', 'sideLostCount', 'intakeCoins', 'landingQueue',
   'dispenserQueue', 'dispenserTimer', 'outletJammed', 'levelRequested', 'nextLevelTime',
 ];

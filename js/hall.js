@@ -9,6 +9,7 @@ const directions = {
   KeyW: [0,-1], ArrowUp: [0,-1], KeyS: [0,1], ArrowDown: [0,1],
   KeyA: [-1,0], ArrowLeft: [-1,0], KeyD: [1,0], ArrowRight: [1,0],
 };
+const DEPOSIT_MS_PER_COIN = 27.5;
 
 export class ArcadeHall {
   constructor(game) {
@@ -32,9 +33,9 @@ export class ArcadeHall {
     this.counterBtn = document.getElementById('hall-withdraw');
     this.carriedEl = document.getElementById('hall-carried');
     this.hint = document.getElementById('hall-hint');
-    this.basketEl = document.getElementById('hall-basket');
     this.cardEl = document.getElementById('hall-card');
     this.cardCoins = 0;         // 会员卡里已存入的币数
+    this.carriedCoins = 0;      // 单机模式下的随身代币数
     this.depositing = null;     // 正在数币的动画状态
     this.bindDeposit();
     this.bindCounter();
@@ -259,27 +260,37 @@ export class ArcadeHall {
       this.camera.fov = aspect<.85 ? 64 : 47;
       this.camera.updateProjectionMatrix();
     }
+    const serviceOpen = this.depositDialog.open || this.counterDialog.open;
+    this.player.visible = !serviceOpen;
+    if (serviceOpen) {
+      const atCounter = this.counterDialog.open;
+      const station = (atCounter ? this.world.serviceCounter : this.world.kiosk).group.position;
+      const portrait = aspect < .85;
+      const distance = portrait ? Math.max(900, (atCounter ? 650 : 540)/aspect) : 1160;
+      const offset = portrait ? 0 : 115;
+      const height = atCounter ? 330 + distance*.33 : 490 + distance*.62;
+      this.camera.position.set(station.x - distance*(atCounter ? .14 : .29), this.floorY + height, station.z + distance);
+      this.camera.lookAt(station.x + offset, this.floorY + (atCounter ? (portrait ? 220 : 340) : (portrait ? 350 : 430)), station.z);
+      return;
+    }
     // Keep the three machines centered at the entrance on narrow screens.
     const narrow = aspect < .85;
-    const distance = narrow ? 4050 : 2550;
+    const distance = narrow ? 4250 : 3060;
     const follow = narrow ? .24 : .51;
     this.camera.position.set(x*follow,this.floorY+1730,z+distance);
-    this.camera.lookAt(x*follow,this.floorY+875,z-1110);
+    this.camera.lookAt(x*follow,this.floorY+935,z-1110);
   }
 
-  // ==================== 存币机：倒币 → 旋转数币 → 入卡 ====================
-  basketCount() {
-    if (this.network?.wallet) return this.network.wallet.basket;
-    return this.game.units.reduce((n, u) => n + u.pusher.basketCoins.length, 0);
+  // ==================== 存币机：从随身倒币 → 旋转数币 → 存入账户 ====================
+  carriedCount() {
+    if (this.network?.wallet) return this.network.wallet.carried;
+    return this.carriedCoins;
   }
 
-  /** 汇总三台机器收币筐里的币，一次性倒入存币机 */
-  drainBaskets() {
-    let total = 0;
-    for (const u of this.game.units) {
-      total += u.pusher.basketCoins.length;
-      u.pusher.basketCoins.length = 0;
-    }
+  /** 单机模式下把随身代币一次性倒入存币机 */
+  drainCarried() {
+    const total = this.carriedCoins;
+    this.carriedCoins = 0;
     return total;
   }
 
@@ -291,8 +302,15 @@ export class ArcadeHall {
     this.withdrawStatus = document.getElementById('withdraw-status');
     this.withdrawSubmit = document.getElementById('withdraw-submit');
     this.withdrawPending = false;
+    this.dispensing = null;
+    this.counterDialog.addEventListener('close', () => {
+      this.dispensing = null;
+      this.world.serviceCounter.clear();
+      this.updateWallet();
+    });
     this.withdrawForm.addEventListener('submit', event => {
       event.preventDefault();
+      if (this.withdrawPending || this.dispensing) return;
       const amount = this.withdrawAmount.valueAsNumber;
       this.network.move();
       this.withdrawPending = this.network.send({ type: 'withdraw', amount });
@@ -317,6 +335,27 @@ export class ArcadeHall {
     if (this.depositDialog.open) this.depositTipEl.textContent = text;
   }
 
+  onWithdrawal(amount) {
+    this.withdrawPending = false;
+    if (!this.counterDialog.open) return;
+    // Large withdrawals use a sample of the issued tokens for the visible cascade.
+    this.dispensing = { amount, visibleAmount: Math.min(amount, 80), startedAt: performance.now() };
+    this.withdrawStatus.textContent = '正在出币，请看柜台正面的接币盘。';
+    this.updateWallet();
+  }
+
+  updateDispenser() {
+    if (!this.dispensing) return;
+    const {amount, visibleAmount, startedAt} = this.dispensing;
+    const elapsed = (performance.now() - startedAt) / 1000;
+    const interval = .065;
+    this.world.serviceCounter.showTokens(visibleAmount, elapsed, interval);
+    if (elapsed >= (visibleAmount - 1) * interval + .56) {
+      this.dispensing = null;
+      this.showCounterStatus(`已取出 ${amount} 枚，已放入随身代币。`);
+    }
+  }
+
   closeServiceDialogs() {
     this.withdrawPending = false;
     this.closeDeposit();
@@ -324,9 +363,9 @@ export class ArcadeHall {
   }
 
   refreshDepositButton() {
-    const total = this.basketCount();
+    const total = this.carriedCount();
     this.depositAllBtn.disabled = total === 0;
-    this.depositAllBtn.textContent = total > 0 ? `🧺 倒入整筐（${total} 枚）` : '🧺 收币筐是空的';
+    this.depositAllBtn.textContent = total > 0 ? `存入随身（${total} 枚）` : '随身没有代币';
   }
 
   bindDeposit() {
@@ -335,7 +374,6 @@ export class ArcadeHall {
     this.depositCardEl = document.getElementById('deposit-card');
     this.depositTipEl = document.getElementById('deposit-tip');
     this.depositAllBtn = document.getElementById('btn-deposit-all');
-    this.hopperCoinsEl = document.getElementById('hopper-coins');
 
     this.depositAllBtn.addEventListener('click', () => this.startDeposit());
     document.getElementById('btn-deposit-cancel').addEventListener('click', () => this.closeDeposit());
@@ -354,17 +392,16 @@ export class ArcadeHall {
       this.depositDialog.showModal();
       return;
     }
-    const total = this.basketCount();
+    const total = this.carriedCount();
     this.depositAllBtn.disabled = total === 0;
     this.depositAllBtn.textContent = total > 0
-      ? `🧺 倒入整筐（${total} 枚）`
-      : '🧺 收币筐是空的';
+      ? `存入随身（${total} 枚）`
+      : '随身没有代币';
     this.depositTipEl.textContent = total > 0
-      ? '把收币筐里的币倒进数币口，机器会旋转逐枚点数'
-      : '收币筐里还没有币，先回到推币机前把币槽里的币收进筐';
+      ? '把随身代币倒进数币口，机器会旋转逐枚点数存入账户'
+      : '随身还没有代币，先回到推币机前把槽里的币收到随身';
     this.depositCountEl.textContent = '0';
     this.depositCardEl.textContent = this.cardCoins;
-    this.hopperCoinsEl.replaceChildren();
     this.depositDialog.showModal();
   }
 
@@ -376,21 +413,21 @@ export class ArcadeHall {
   startDeposit() {
     if (this.depositing) return;
     if (this.network.cloud) {
-      if (this.basketCount() <= 0) return;
+      if (this.carriedCount() <= 0) return;
       this.depositAllBtn.disabled = true;
       this.depositAllBtn.textContent = '正在提交云端数币…';
-      this.network.sendDrainBasket();
+      this.network.sendDepositCarried();
       return;
     }
-    const coins = this.drainBaskets();
+    const coins = this.drainCarried();
     if (coins <= 0) return;
     this._beginDepositAnim(coins, null);
   }
 
-  onCloudBasketDrained(amount, serverCardCoins) {
+  onCloudDeposited(amount, serverCardCoins) {
     if (amount <= 0) {
       this.depositAllBtn.disabled = false;
-      this.depositAllBtn.textContent = '🧺 收币筐是空的';
+      this.depositAllBtn.textContent = '随身没有代币';
       this.cardCoins = serverCardCoins;
       this.updateWallet();
       return;
@@ -399,54 +436,39 @@ export class ArcadeHall {
   }
 
   _beginDepositAnim(coins, finalCardCoins) {
-    this.depositing = { total: coins, counted: 0, timer: 0, finalCardCoins };
+    this.depositing = { total: coins, counted: 0, startedAt: performance.now(), finalCardCoins };
     this.depositAllBtn.disabled = true;
     this.depositAllBtn.textContent = '旋转数币中…';
     this.depositTipEl.textContent = '转盘正在逐枚清点硬币…';
     this.depositCountEl.textContent = '0';
-    // 倒出的一摞硬币撒在转盘上
-    this.hopperCoinsEl.replaceChildren(...Array.from({ length: Math.min(coins, 28) }, (_, i) => {
-      const el = document.createElement('i');
-      const a = i * 2.399, r = 6 + (i % 6) * 7;
-      el.style.setProperty('--x', `${Math.cos(a) * r}px`);
-      el.style.setProperty('--y', `${Math.sin(a) * r}px`);
-      el.style.setProperty('--d', `${i * 22}ms`);
-      return el;
-    }));
   }
 
-  updateDeposit(dt) {
+  updateDeposit() {
     const kiosk = this.world.kiosk;
-    if (kiosk) kiosk.turntable.rotation.y += dt * (this.depositing ? 9 : 0.6);
     if (!this.depositing) {
-      if (kiosk) this.paintKioskScreen(kiosk, null);
+      if (!this.playing) this.paintKioskScreen(kiosk, null);
       return;
     }
     const d = this.depositing;
-    d.timer += dt;
-    // 每 0.055 秒点一枚
-    const tick = 0.055;
-    let changed = false;
-    while (d.timer >= tick && d.counted < d.total) {
-      d.timer -= tick;
-      d.counted++;
-      changed = true;
-      if (this.depositDialog.open) this.depositCountEl.textContent = d.counted;
-      if (d.counted % 7 === 0) {
-        const el = this.hopperCoinsEl.firstElementChild;
-        if (el) el.remove();
+    const elapsed = performance.now() - d.startedAt;
+    const progress = Math.min(d.total, elapsed / DEPOSIT_MS_PER_COIN);
+    d.counted = Math.floor(progress);
+    if (!this.playing) {
+      kiosk.turntable.rotation.y = elapsed * .012;
+      kiosk.feed(d.counted, d.total - d.counted, progress - d.counted);
+      if (this.depositDialog.open && this.depositCountEl.textContent !== String(d.counted)) {
+        this.depositCountEl.textContent = d.counted;
       }
+      this.paintKioskScreen(kiosk, d);
     }
-    if (kiosk && changed) this.paintKioskScreen(kiosk, d);
     if (d.counted >= d.total) {
-      this.cardCoins = d.finalCardCoins !== null && d.finalCardCoins !== undefined
-        ? d.finalCardCoins
-        : (this.cardCoins + d.total);
+      if (this.playing) kiosk.feed(d.counted, 0, 0);
+      this.cardCoins = this.network.wallet?.balance ?? d.finalCardCoins ?? (this.cardCoins + d.total);
       if (this.depositDialog.open) {
         this.depositCardEl.textContent = this.cardCoins;
-        this.depositTipEl.textContent = `✅ 已存入 ${d.total} 枚到会员卡`;
-        this.depositAllBtn.textContent = '🧺 收币筐是空的';
-        this.depositAllBtn.disabled = false;
+        this.depositTipEl.textContent = `✅ 已存入 ${d.total} 枚到账户`;
+        this.depositAllBtn.textContent = '随身没有代币';
+        this.depositAllBtn.disabled = true;
       }
       this.depositing = null;
       this.game.showToast(`💳 已存入 ${d.total} 枚代币到会员卡（余额 ${this.cardCoins}）`);
@@ -473,7 +495,7 @@ export class ArcadeHall {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#7dd3fc';
     ctx.font = 'bold 34px "Microsoft YaHei", sans-serif';
-    ctx.fillText('COIN DEPOSIT', w / 2, 48);
+    ctx.fillText(d ? '正在清点' : '设备就绪', w / 2, 48);
 
     ctx.fillStyle = '#8fb6c8';
     ctx.font = 'bold 24px "Microsoft YaHei", sans-serif';
@@ -494,22 +516,23 @@ export class ArcadeHall {
   updateWallet() {
     const wallet = this.network?.wallet;
     const update = (el, value) => {
-      if (el.textContent !== String(value)) el.textContent = value;
+      if (el && el.textContent !== String(value)) el.textContent = value;
     };
-    update(this.basketEl, this.basketCount());
     update(this.cardEl, wallet?.balance ?? this.cardCoins);
-    update(this.carriedEl, wallet?.carried ?? 0);
-    this.carriedEl.closest('span').hidden = !wallet;
+    update(this.carriedEl, this.carriedCount());
+    if (this.carriedEl) this.carriedEl.closest('span').hidden = false;
     if (wallet) {
       update(this.withdrawBalance, wallet.balance);
       this.withdrawAmount.max = wallet.balance;
-      this.withdrawSubmit.disabled = wallet.balance === 0 || this.withdrawPending;
+      this.withdrawSubmit.disabled = wallet.balance === 0 || this.withdrawPending || Boolean(this.dispensing);
       if (Number(this.withdrawAmount.value) > wallet.balance) this.withdrawAmount.value = wallet.balance || '';
     }
   }
 
   update(dt) {
     this.network.update(dt);
+    this.updateDeposit();
+    this.updateDispenser();
     if (this.playing) return;
     if (this.mode==='sitting') {
       this.sitTime += dt;
@@ -553,14 +576,13 @@ export class ArcadeHall {
         if (atCounter || atKiosk) this.interact.hidden=true;
       }
       const prompt = atCounter ? '服务台 · 从账户取币后即可投币'
-        : atKiosk ? `存币机 · 收币筐 ${this.basketCount()} 枚，按 E 投币入卡`
+        : atKiosk ? `存币机 · 随身 ${this.carriedCount()} 枚，按 E 存入账户`
         : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 游玩中（可点击围观实时实况）' : ' 重连中'}`
         : this.network.pending ? '正在确认座位…'
         : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近机台入座或围观，到右侧服务台取币';
       if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
       this.updateWallet();
     }
-    this.updateDeposit(dt);
     this.updateCamera();
   }
 }

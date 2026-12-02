@@ -18,9 +18,10 @@ import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { PlayLedger } from './play-ledger.mjs';
 import { JackpotBank } from './jackpot-bank.mjs';
-import { Accounts, BASKET_LIMIT } from './accounts.mjs';
+import { Accounts } from './accounts.mjs';
 import { nearbyService } from '../js/service-layout.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
+import { createAdminServer } from './admin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -158,7 +159,6 @@ export class CloudArcade {
             if (g && g.ws && g.ws.readyState === 1) {
               g.ws.sendBinary(Buffer.from(msg.dynAb));
               g.ws.sendBinary(Buffer.from(msg.trayAb));
-              g.ws.sendBinary(Buffer.from(msg.basketAb));
               g.ws.send(JSON.stringify({ type: 'cloud_tick', u: [{ i: index, meta: msg.meta }] }));
               g.syncedUnits.add(index);
               g.pendingFull.delete(index);
@@ -200,7 +200,7 @@ export class CloudArcade {
             }
             if (action === 'collect') {
               if (msg.amount > 0) {
-                this.accounts.change(guest.accountId, 0, 0, msg.amount);
+                this.accounts.change(guest.accountId, 0, msg.amount);
                 this.recordPlay(index, [{ type: 'collected', id: playId, amount: msg.amount }]);
               }
             } else if (reserved && !msg.spentCarried) {
@@ -266,8 +266,7 @@ export class CloudArcade {
     // 2. 二进制动态/静态帧按需推送（机台视角仅发当前看的那 1 台！）
     const dynBuf = msg.dynAb ? Buffer.from(msg.dynAb) : null;
     const trayBuf = msg.trayAb ? Buffer.from(msg.trayAb) : null;
-    const basketBuf = msg.basketAb ? Buffer.from(msg.basketAb) : null;
-    if (!dynBuf && !trayBuf && !basketBuf) return;
+    if (!dynBuf && !trayBuf) return;
 
     for (const g of online) {
       const isWatched = g.watching === null || g.watching === index;
@@ -281,7 +280,6 @@ export class CloudArcade {
       }
       if (dynBuf) g.ws.sendBinary(dynBuf);
       if (trayBuf) g.ws.sendBinary(trayBuf);
-      if (basketBuf) g.ws.sendBinary(basketBuf);
     }
   }
 
@@ -351,8 +349,8 @@ export class CloudArcade {
   }
 
   wallet(guest) {
-    const { balance, carried, basket } = this.accounts.state(guest.accountId);
-    return { balance, carried, basket };
+    const { balance, carried } = this.accounts.state(guest.accountId);
+    return { balance, carried };
   }
 
   sendWallet(id) {
@@ -363,16 +361,24 @@ export class CloudArcade {
     }
   }
 
+  revokeAccount(id) {
+    const now = Date.now();
+    for (const guest of this.guests.values()) {
+      if (guest.accountId !== id) continue;
+      const connection = guest.ws;
+      guest.ws = null;
+      guest.expires = now;
+      connection?.send(JSON.stringify({ type: 'logged_out', text: '账户状态已更新，请重新登录。' }));
+      connection?.close(1000, 'Account updated');
+    }
+    this.expire(now);
+  }
+
   queueCoinAction(guest, worker, action, payload) {
-    const wallet = this.wallet(guest);
     let reserved = 0;
     if (action === 'collect') {
-      const pending = Array.from(this.pendingCoinActions.values())
-        .filter(p => p.guest.accountId === guest.accountId && p.action === 'collect')
-        .reduce((sum, p) => sum + p.reserved, 0);
       const requested = Number.isInteger(payload?.count) ? payload.count : 3;
-      reserved = Math.min(BASKET_LIMIT - wallet.basket - pending, Math.max(1, Math.min(10, requested)));
-      if (reserved <= 0) return null;
+      reserved = Math.max(1, Math.min(10, requested));
     }
     const reqId = this.reqSeq++;
     const playId = guest.playId;
@@ -528,7 +534,7 @@ export class CloudArcade {
       return null;
     }
 
-    if (kind === 'withdraw' || kind === 'drain_basket') {
+    if (kind === 'withdraw' || kind === 'deposit_carried' || kind === 'drain_basket') {
       const wallet = this.wallet(g);
       const service = kind === 'withdraw' ? 'counter' : 'deposit';
       if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, service)) {
@@ -543,12 +549,12 @@ export class CloudArcade {
         this.sendWallet(g.accountId);
         return { type: 'withdrawn', amount };
       }
-      const amount = wallet.basket;
+      const amount = wallet.carried;
       if (amount) {
-        this.accounts.change(g.accountId, amount, 0, -amount);
+        this.accounts.change(g.accountId, amount, -amount);
         this.sendWallet(g.accountId);
       }
-      return { type: 'basket_drained', amount, cardCoins: this.wallet(g).balance };
+      return { type: 'deposited', amount, cardCoins: this.wallet(g).balance };
     }
 
     return null;
@@ -651,6 +657,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
 
     let guest = null;
     let joined = false;
+    let joining = false;
     let rateStart = Date.now();
     let rateCount = 0;
 
@@ -658,7 +665,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
       if (!joined) ws.close(1008, 'Join timeout');
     }, 5000);
 
-    ws.on('message', (raw) => {
+    ws.on('message', async (raw) => {
       if (typeof raw !== 'string') return;
       const now = Date.now();
       if (now - rateStart >= 1000) {
@@ -674,11 +681,12 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
       if (!msg || typeof msg !== 'object') return;
 
       if (!joined) {
+        if (joining) return;
         if (msg.type !== 'join') {
           ws.close(1008, 'Expected join');
           return;
         }
-        clearTimeout(joinTimeout);
+        joining = true;
         const token = typeof msg.token === 'string' ? msg.token : null;
         const instance = typeof msg.instance === 'string' && msg.instance.length <= 80 ? msg.instance : null;
         const prev = token ? arcade.guests.get(token) : null;
@@ -687,8 +695,9 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
         try {
           const restoring = !msg.login && Object.hasOwn(msg, 'loginSession');
           const accountId = msg.login
-            ? arcade.accounts.authenticate(msg.login.name, msg.login.code)
+            ? await arcade.accounts.authenticate(msg.login.name, msg.login.code)
             : restoring ? arcade.accounts.resumeLogin(msg.loginSession, now) : arcade.accounts.resume(key);
+          if (ws.readyState !== 1) return;
           if (!accountId && (requireLogin || msg.login || restoring)) {
             ws.send(JSON.stringify({ type: 'login_error',
               text: restoring ? '自动登录已失效，请重新输入账号和口令' : '账号或游戏口令不正确' }));
@@ -712,6 +721,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           prevWs.close(1001, 'Reconnected');
         }
         joined = true;
+        clearTimeout(joinTimeout);
         ws.send(JSON.stringify({
           type: 'welcome',
           cloud: true,
@@ -828,10 +838,27 @@ if (isMain) {
     allowDebug: process.env.ARCADE_ALLOW_DEBUG === '1',
   });
   await app.ready;
+  const adminSocket = process.env.ARCADE_ADMIN_SOCKET;
+  const admin = adminSocket ? createAdminServer(app.arcade) : null;
+  if (admin) {
+    try {
+      const stale = fs.lstatSync(adminSocket);
+      if (!stale.isSocket()) throw new Error('Admin socket path is occupied');
+      fs.unlinkSync(adminSocket);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    await new Promise((resolve, reject) => {
+      admin.once('error', reject);
+      admin.listen(adminSocket, resolve);
+    });
+    fs.chmodSync(adminSocket, 0o600);
+  }
   let closing = false;
   const close = () => {
     if (closing) return;
     closing = true;
+    admin?.close();
     app.close().catch(error => {
       process.exitCode = 1;
       console.error(error);

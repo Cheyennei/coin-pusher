@@ -12,94 +12,6 @@ function display(width, height, scale = 2) {
   return { ctx, texture, width, height };
 }
 
-// 共享收币筐材质与代币材质：三连机共用同一套材质与几何体，大幅降低显存与着色器编译开销
-let sharedBasketMats = null;
-function getBasketMaterials(compact) {
-  if (sharedBasketMats) return sharedBasketMats;
-  sharedBasketMats = {
-    acrylic: compact
-      ? new T.MeshBasicMaterial({ color: 0xbfe9ff, transparent: true, opacity: .24, side: T.DoubleSide, depthWrite: false })
-      : new T.MeshPhysicalMaterial({
-        color: 0xbfe9ff, metalness: .05, roughness: .12, clearcoat: 1,
-        transparent: true, opacity: .26, side: T.DoubleSide, depthWrite: false,
-      }),
-    chrome: new T.MeshStandardMaterial({ color: 0xd8e2ea, metalness: .92, roughness: .18 }),
-    dark: new T.MeshStandardMaterial({ color: 0x1a2226, metalness: .4, roughness: .5 }),
-  };
-  return sharedBasketMats;
-}
-
-/**
- * 机台前可搬运的收币筐：半透明亚克力筐身 + 金属筐沿 + 前脸计数灯牌
- */
-function buildBasket(parent, pusher, compact) {
-  const W = CABINET.basketHalfW, back = CABINET.basketBackZ, front = CABINET.basketFrontZ;
-  const floor = CABINET.basketFloor, wall = CABINET.basketWall;
-  const group = new T.Group();
-  group.position.set(CABINET.basketOffsetX, 0, 0);
-  parent.add(group);
-
-  const { acrylic, chrome, dark } = getBasketMaterials(compact);
-  const midZ = (back + front) / 2, depth = front - back, midY = (floor + wall) / 2;
-
-  // 筐底
-  const base = new T.Mesh(new T.BoxGeometry(W * 2, 4, depth), dark);
-  base.position.set(0, floor, midZ);
-  base.receiveShadow = !compact;
-  group.add(base);
-
-  // 四面亚克力挡板
-  for (const [x, z, w, d] of [
-    [0, back, W * 2, 3], [0, front, W * 2, 3],
-    [-W, midZ, 3, depth], [W, midZ, 3, depth],
-  ]) {
-    const pane = new T.Mesh(new T.BoxGeometry(w, wall - floor, d), acrylic);
-    pane.position.set(x, midY, z);
-    pane.castShadow = false;
-    group.add(pane);
-  }
-  // 金属筐沿
-  for (const [x, z, w, d] of [
-    [0, back, W * 2 + 8, 8], [0, front, W * 2 + 8, 8],
-    [-W, midZ, 8, depth], [W, midZ, 8, depth],
-  ]) {
-    const rim = new T.Mesh(new T.BoxGeometry(w, 7, d), chrome);
-    rim.position.set(x, wall + 2, z);
-    rim.castShadow = !compact;
-    group.add(rim);
-  }
-  // 前脸计数灯牌
-  const plate = new T.Mesh(new T.PlaneGeometry(W * 1.5, 34), new T.MeshBasicMaterial({ map: null, toneMapped: false }));
-  plate.position.set(0, wall - 30, front + 2.2);
-  group.add(plate);
-  const plateCtx = document.createElement('canvas');
-  plateCtx.width = 256; plateCtx.height = 48;
-  const tex = new T.CanvasTexture(plateCtx);
-  tex.colorSpace = T.SRGBColorSpace;
-  plate.material.map = tex;
-  plate.material.needsUpdate = true;
-  let last = -1;
-  return {
-    group,
-    /** 每帧更新：筐里币数变化时重画前脸灯牌 */
-    update(n = pusher.basketCoins.length) {
-      if (n === last) return;
-      last = n;
-      const c = plateCtx.getContext('2d');
-      c.fillStyle = '#0b1014'; c.fillRect(0, 0, 256, 48);
-      c.strokeStyle = '#f0c783'; c.lineWidth = 3; c.strokeRect(2, 2, 252, 44);
-      c.fillStyle = '#ffd452';
-      c.font = '900 20px "Microsoft YaHei", sans-serif';
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.fillText('收币筐', 12, 25);
-      c.font = '900 24px monospace'; c.textAlign = 'right';
-      c.fillStyle = n > 0 ? '#7dd3fc' : '#475569';
-      c.fillText(String(n).padStart(4, '0'), 244, 25);
-      tex.needsUpdate = true;
-    },
-  };
-}
-
 let sharedCoinVisual = null;
 function getCoinVisual(thickness, compact) {
   if (sharedCoinVisual) return sharedCoinVisual;
@@ -207,8 +119,7 @@ class UnitView {
     this.parts = buildCabinet(this.group, unit.board, unit.pusher, this.displays, compact);
     this.fx = display(L.W, 740, 1);
     this.fxPlane = decal(this.group, 0, CABINET.boardTop - 370, 45, L.W, 740, this.fx.texture, true);
-    this.basket = buildBasket(this.group, unit.pusher, compact);
-    // 动静分离：动态币（钉板/推盘/落币）每帧更新；静态币（币槽/收币筐）仅在币数变化或滑落动画时重建，消除千枚静止币每帧矩阵开销！
+    // 动静分离：动态币（钉板/推盘/落币）每帧更新；静态币（币槽）仅在币数变化或滑落动画时重建，消除千枚静止币每帧矩阵开销！
     this.coins = new CoinMeshes(this.group, unit.pusher.H, compact, 256, false);
     this.staticCoins = new CoinMeshes(this.group, unit.pusher.H, compact, 256, true);
     this.lastStaticKey = '';
@@ -288,11 +199,6 @@ class UnitView {
     this.parts.shieldGlow.material.opacity = b.spinFlash > 0 ? .94 : .36 + .22 * Math.sin(b.ledPhase*8);
     this.parts.shield.position.x=b.spinX-L.W/2;
     this.parts.outletIndicator.emissiveIntensity = !awake ? 0 : p.fallingCoins.length ? 2.5 : .18;
-    const hall = this.unit.game.hall;
-    const wallet = hall?.network?.wallet;
-    const mine = wallet && hall.seatIndex === this.unit.index;
-    const basketCount = mine ? wallet.basket : p.basketCoins.length;
-    this.basket.update(basketCount);
 
     // 1) 动态硬币（钉板、推盘、入井、出币落下、投币拾取动画）
     const coins=this.coins;
@@ -313,16 +219,16 @@ class UnitView {
     }
     coins.end();
 
-    // 2) 静态硬币（币槽 + 收币筐）：仅当币数/结构变化或有币正在平铺滑落时才重建矩阵与上传 GPU！
+    // 2) 静态硬币（币槽）：仅当币数/结构变化或有币正在平铺滑落时才重建矩阵与上传 GPU！
     let sliding = false;
     for (let i = 0; i < p.trayCoins.length; i++) {
       if (p.trayCoins[i].slide) { sliding = true; break; }
     }
-    const staticKey = `${p.trayRevision}:${p.trayCoins.length}:${basketCount}`;
+    const staticKey = `${p.trayRevision}:${p.trayCoins.length}`;
     if (sliding || staticKey !== this.lastStaticKey) {
       this.lastStaticKey = staticKey;
       const sc = this.staticCoins;
-      sc.begin(p.trayCoins.length + basketCount);
+      sc.begin(p.trayCoins.length);
       for (const c of p.trayCoins) {
         let { x, y, z } = c;
         if (c.slide) {
@@ -334,17 +240,6 @@ class UnitView {
           if (t >= 1) c.slide = null;
         }
         sc.add(x, CABINET.trayFloor + z + p.H / 2, y, 0, c.rot, 0, c.tint === 'silver');
-      }
-      if (mine) {
-        const layout = p.basketLayout();
-        for (let i = 0; i < basketCount; i++) {
-          const c = p.basketPosition(i, layout);
-          sc.add(c.x + CABINET.basketOffsetX, c.z + p.H / 2, c.y, 0, i * 2.399, 0, i % 7 === 0);
-        }
-      } else {
-        for (const c of p.basketCoins) {
-          sc.add(c.x+CABINET.basketOffsetX, c.z+p.H/2, c.y, 0, c.rot, 0, c.tint==='silver');
-        }
       }
       sc.end();
     }

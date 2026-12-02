@@ -11,6 +11,7 @@ const capsule = new T.CapsuleGeometry(.5, 1, 4, 10);
 const mobileOval = new T.SphereGeometry(.5, 10, 7);
 const mobileCapsule = new T.CapsuleGeometry(.5, 1, 3, 8);
 const materials = new Map();
+const lightMaterials = new Map();
 
 function part(parent, geo, color, x,y,z, w,h,d) {
   if (!materials.has(color)) materials.set(color, new T.MeshStandardMaterial({ color, roughness: .65 }));
@@ -26,7 +27,8 @@ const ellipsoid = (parent,...args) => part(parent,oval,...args);
 
 function lightStrip(parent, color, x, y, z, w, h, d) {
   const mesh = box(parent, color, x,y,z,w,h,d);
-  mesh.material = new T.MeshBasicMaterial({color, toneMapped:false});
+  if (!lightMaterials.has(color)) lightMaterials.set(color, new T.MeshBasicMaterial({color, toneMapped:false}));
+  mesh.material = lightMaterials.get(color);
   return mesh;
 }
 
@@ -50,16 +52,28 @@ function panel(parent,map,x,y,z,width,height) {
 }
 
 function floorTiles() {
-  return print(384,384,(c,w,h) => {
+  return print(512,512,(c,w,h) => {
     const glaze = c.createLinearGradient(0,0,w,h);
-    glaze.addColorStop(0,'#24283a');
-    glaze.addColorStop(.55,'#171a29');
-    glaze.addColorStop(1,'#202638');
+    glaze.addColorStop(0,'#323a46');
+    glaze.addColorStop(.48,'#252d39');
+    glaze.addColorStop(1,'#252936');
     c.fillStyle=glaze;
     c.fillRect(0,0,w,h);
-    for(let i=0;i<155;i++){
-      c.fillStyle=i%3 ? '#8c9bbc0e' : '#c4a99513';
-      c.fillRect(i*93%w,i*57%h,3+i%8,1);
+    let seed=227;
+    function random() { seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }
+    for (let i=0;i<4300;i++) {
+      c.fillStyle=i%3 ? '#9daabc13' : '#d0b69c1c';
+      const size=.7+random()*2.5;
+      c.fillRect(random()*w,random()*h,size,size*.7);
+    }
+    for (let i=0;i<7;i++) {
+      const x=random()*w,y=random()*h;
+      c.beginPath();
+      c.moveTo(x-82,y+48);
+      c.bezierCurveTo(x-40,y-12,x+26,y+27,x+79,y-72);
+      c.strokeStyle=i%2===0?'#9da5b931':'#b6acb016';
+      c.lineWidth=i%2===0?1.2:3;
+      c.stroke();
     }
     c.strokeStyle='#0d101b'; c.lineWidth=5;
     c.strokeRect(0,0,w,h);
@@ -200,81 +214,174 @@ function makeStool(parent,x,z) {
   return stool;
 }
 
-/** 存币机：矮柜台 + 旋转数币转盘 + 顶部显示屏（屏幕贴图由 hall.js 每帧重绘） */
-function makeDepositKiosk(parent, x, z, reach) {
-  const kiosk = new T.Group();
-  kiosk.position.set(x, 0, z);
-  parent.add(kiosk);
-
-  const navy = 0x1d3348, brass = 0xc1975e;
-  // 柜台主体与台面
-  box(kiosk, navy, 0, 330, 0, 520, 660, 300);
-  box(kiosk, brass, 0, 672, 0, 548, 24, 326);
-  box(kiosk, 0x2b4a63, 0, 360, 156, 470, 560, 12);
-  // 台面前沿斜面 + 中央投币漏斗
-  const lip = box(kiosk, 0x14232f, 0, 646, 178, 430, 52, 60);
-  lip.rotation.x = -0.5;
-  const funnel = new T.Mesh(new T.CylinderGeometry(46, 34, 16, 24), new T.MeshStandardMaterial({ color: 0x0b1014, metalness: .5, roughness: .45 }));
-  funnel.position.set(0, 690, 120);
-  funnel.castShadow = true;
-  kiosk.add(funnel);
-  const funnelRim = new T.Mesh(new T.TorusGeometry(46, 4, 8, 28), materials.get(0xc1975e));
-  funnelRim.position.set(0, 698, 120);
-  funnelRim.rotation.x = Math.PI / 2;
-  kiosk.add(funnelRim);
-
-  // 旋转数币转盘（黄铜大圆盘，绕 Y 轴缓慢旋转）
-  const turntable = new T.Group();
-  turntable.position.set(0, 688, -10);
-  kiosk.add(turntable);
-  const disc = new T.Mesh(new T.CylinderGeometry(178, 178, 14, 40), materials.get(0xb08b4a));
-  disc.castShadow = true;
-  turntable.add(disc);
-  const discTop = new T.Mesh(new T.CylinderGeometry(160, 160, 3, 40), materials.get(0xd9b66c));
-  discTop.position.y = 8;
-  turntable.add(discTop);
-  for (let i = 0; i < 10; i++) {
-    const a = i * Math.PI / 5;
-    const pin = cylinder(turntable, 0xf3e2b6, Math.cos(a) * 124, 14, Math.sin(a) * 124, 13, 20, 13);
-    pin.castShadow = true;
+/** A sheet-metal token counter: the waist-height bowl feeds a covered counting head. */
+function makeDepositKiosk(parent, x, z) {
+  const group = new T.Group();
+  group.position.set(x, 0, z);
+  parent.add(group);
+  const fixed = new T.Group();
+  group.add(fixed);
+  const finish = (color, metalness, roughness) => new T.MeshStandardMaterial({color, metalness, roughness});
+  const enamel = finish(0x336068, .35, .36);
+  const porcelain = finish(0xe0e1d5, .22, .38);
+  const steel = finish(0xb6c7c8, .57, .32);
+  const rubber = finish(0x253034, .05, .74);
+  const darkSteel = finish(0x495659, .34, .45);
+  function mesh(parent, geometry, material, x, y, z) {
+    const m = new T.Mesh(geometry, material);
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
   }
-  cylinder(turntable, 0x7c5f2e, 0, 14, 0, 44, 12, 44);
+  function block(material, x, y, z, w, h, d) {
+    const m = mesh(fixed, cube, material, x, y, z);
+    m.scale.set(w, h, d);
+    return m;
+  }
+  // Extruded rounded faces give the folded cabinet edges a highlight in raking light.
+  function casing(material, x, y, z, width, height, depth, radius) {
+    const s = new T.Shape(), l=-width/2, r=width/2, b=-height/2, t=height/2;
+    s.moveTo(l+radius,b); s.lineTo(r-radius,b); s.quadraticCurveTo(r,b,r,b+radius);
+    s.lineTo(r,t-radius); s.quadraticCurveTo(r,t,r-radius,t); s.lineTo(l+radius,t);
+    s.quadraticCurveTo(l,t,l,t-radius); s.lineTo(l,b+radius); s.quadraticCurveTo(l,b,l+radius,b);
+    return mesh(fixed,new T.ExtrudeGeometry(s,{depth, bevelEnabled:true,bevelSize:3,bevelThickness:3,bevelSegments:2,curveSegments:5}),material,x,y,z);
+  }
 
-  // 背部立屏（底边紧贴台面后沿，不留缝）
-  box(kiosk, 0x14232f, 0, 900, -128, 470, 470, 56);
-  const screen = print(512, 320, (c, w, h) => {
-    c.fillStyle = '#08151c'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#7dd3fc'; c.font = 'bold 34px "Microsoft YaHei", sans-serif';
-    c.textAlign = 'center'; c.fillText('COIN DEPOSIT', w / 2, 54);
+  block(rubber,0,20,0,456,36,267);
+  const contact = mesh(fixed,new T.PlaneGeometry(620,440),new T.MeshBasicMaterial({
+    map:glowMap(),color:0x08090b,transparent:true,opacity:.55,depthWrite:false,
+  }),0,5,0);
+  contact.rotation.x=-Math.PI/2;
+  casing(enamel,0,267,-145,494,464,291,22);
+  casing(rubber,0,252,150,426,377,3,10);
+  casing(enamel,0,252,156,417,369,4,8);
+  for (const y of [137,155,173,191,209]) {
+    block(darkSteel,-92,y,165,115,6,5).rotation.x=-.24;
+  }
+  for (const y of [116,366]) block(steel,-198,y,166,8,27,8);
+  const lock = mesh(fixed,round,steel,164,368,168);
+  lock.scale.set(10,4,10); lock.rotation.x=Math.PI/2;
+  block(rubber,164,368,171,3,9,2);
+  block(rubber,106,317,165,114,34,6);
+  block(steel,106,328,174,111,8,18);
+  const servicePlate = print(320,120,(c,w,h)=>{
+    c.fillStyle='#cdd5d0';c.fillRect(0,0,w,h);
+    c.fillStyle='#26373b';c.font='bold 33px "Microsoft YaHei",sans-serif';
+    c.fillText('代币清点设备',14,42);
+    c.fillRect(14,55,w-28,2);
+    c.font='24px monospace';c.fillText('TC / 01',14,94);
+    for(let x=164;x<300;x+=6)c.fillRect(x,72,1+(x%5),27);
   });
-  panel(kiosk, screen, 0, 900, -98, 430, 410);
-  // 顶部招贴灯箱
-  box(kiosk, brass, 0, 1150, -120, 500, 70, 70);
-  const marquee = print(512, 96, (c, w, h) => {
-    c.fillStyle = '#0f2a3a'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#ffd452'; c.font = 'bold 52px "Microsoft YaHei", sans-serif';
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText('存 币 机', w / 2, h / 2 + 2);
+  panel(fixed,servicePlate,112,124,165,85,32);
+
+  // Elliptical spun steel, folded over the lip. The center stays open down to the rotor.
+  const profile = [[109,505],[112,506],[148,525],[183,552],[202,576],[208,582],
+    [216,583],[220,578],[217,571],[206,554],[187,527],[165,504],[158,497]];
+  const bowlMaterial = steel.clone();
+  bowlMaterial.side = T.DoubleSide;
+  const bowl = mesh(fixed,new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),64),bowlMaterial,-30,0,22);
+  bowl.scale.z=.64;
+  casing(porcelain,0,495,-152,514,32,310,14);
+  const drum = new T.Group();
+  drum.position.set(-30,512,22);
+  drum.scale.z=.64;
+  group.add(drum);
+  const turntable = new T.Group();
+  drum.add(turntable);
+  const disc = mesh(turntable,new T.CylinderGeometry(117,117,7,48),darkSteel,0,0,0);
+  const rotorFace = print(256,256,(c,w,h)=>{
+    c.fillStyle='#667474'; c.fillRect(0,0,w,h);
+    c.translate(w/2,h/2);
+    for(let i=0;i<12;i++){
+      c.rotate(Math.PI/6);
+      c.beginPath();c.moveTo(34,-6);c.quadraticCurveTo(75,-21,111,-11);
+      c.lineWidth=5;c.strokeStyle='#354244';c.stroke();
+    }
+    c.fillStyle='#9eacaa';c.beginPath();c.arc(0,0,19,0,Math.PI*2);c.fill();
   });
-  panel(kiosk, marquee, 0, 1150, -84, 460, 60);
+  const rotor = mesh(disc,new T.CircleGeometry(115,48),new T.MeshStandardMaterial({map:rotorFace,roughness:.52}),0,3.8,0);
+  rotor.rotation.x=-Math.PI/2;
 
-  // 地面指示光圈
-  const ring = new T.Mesh(new T.TorusGeometry(reach * 0.62, 5, 8, 48), materials.get(0x3d6b7d));
-  ring.position.set(0, 6, 210);
-  ring.rotation.x = Math.PI / 2;
-  kiosk.add(ring);
+  // The short hood covers the sensor and the feed throat at the back of the bowl.
+  casing(darkSteel,-29,543,-91,153,63,56,9);
+  block(rubber,-29,525,-31,119,21,3);
+  block(steel,-29,543,-26,145,7,18);
+  casing(porcelain,0,666,-153,492,323,68,29);
+  const consoleFace = casing(darkSteel,0,719,-83,451,176,21,16);
+  consoleFace.rotation.x=-.09;
+  const screen = print(512,320,()=>{});
+  const lcd = panel(fixed,screen,-69,718,-52,248,146);
+  lcd.rotation.x=-.09;
+  const reader = casing(rubber,147,718,-54,99,106,8,12);
+  reader.rotation.x=-.09;
+  const nfc = print(180,170,(c,w,h)=>{
+    c.fillStyle='#263435';c.fillRect(0,0,w,h);
+    c.strokeStyle='#c8d7cc';c.lineWidth=5;c.lineCap='round';
+    for(const r of [14,27,40]){c.beginPath();c.arc(66,66,r,-.68,.68);c.stroke();}
+    c.font='bold 27px "Microsoft YaHei",sans-serif';c.fillStyle='#d9e6de';c.textAlign='center';c.fillText('会员卡',w/2,135);
+  });
+  panel(fixed,nfc,147,719,-38,88,85).rotation.x=-.09;
+  lightStrip(fixed,0x97e9c6,147,765,-42,36,4,3);
+  const nameplate = print(640,80,(c,w,h)=>{
+    c.fillStyle='#336068';c.fillRect(0,0,w,h);
+    c.fillStyle='#f4f0dd';c.font='bold 54px "Microsoft YaHei",sans-serif';c.fillText('自助存币机',22,59);
+    c.font='bold 21px sans-serif';c.fillText('TOKEN COUNTER',422,49);
+  });
+  panel(fixed,nameplate,0,602,-77,408,50);
 
-  return { group: kiosk, turntable, screenTex: screen, ring };
+  // A small, bounded sample of tokens travels from the lip to the separator.
+  const coins = new T.InstancedMesh(new T.CylinderGeometry(8,8,2.2,16),finish(0xd4ae63,.55,.32),24);
+  coins.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  coins.frustumCulled=false;
+  coins.count=0; group.add(coins);
+  const pose = new T.Object3D();
+  function feed(counted, remaining, fraction) {
+    coins.count=Math.min(remaining,coins.instanceMatrix.count);
+    for(let i=0;i<coins.count;i++){
+      const serial=counted+i;
+      const ticksToIntake=i+1-fraction;
+      const radius=94+ticksToIntake*(3.8+.3*Math.sin(serial));
+      const angle=-Math.PI/2-ticksToIntake*(.36+.08*Math.cos(serial));
+      const slope=T.MathUtils.clamp((radius-108)/50,0,1);
+      const height=518+Math.max(0,radius-116)*.53+Math.max(0,radius-167)*.32;
+      pose.position.set(-30+Math.cos(angle)*radius,height,22+Math.sin(angle)*radius*.64);
+      pose.rotation.set(-Math.sin(angle)*.68*slope,0,Math.cos(angle)*.5*slope,'ZXY');
+      pose.updateMatrix();coins.setMatrixAt(i,pose.matrix);
+    }
+    if(coins.count) coins.instanceMatrix.needsUpdate=true;
+  }
+  batchDecorations(fixed);
+  return {group,turntable,screenTex:screen,feed};
 }
 
-function arcadeProp(parent,x,z,color,screen) {  const cabinet=new T.Group();
+function arcadeProp(parent,x,z,color,screen,title) {
+  const cabinet=new T.Group();
   cabinet.position.set(x,0,z);
   parent.add(cabinet);
   box(cabinet,0x182a34,0,360,40,520,720,490);
   box(cabinet,color,0,750,40,534,70,520);
   box(cabinet,0x242637,0,1024,-25,524,508,343);
   box(cabinet,color,0,1320,-27,546,120,386);
-  box(cabinet,0xf8c77b,0,1320,169,404,42,6);
+  box(cabinet,0x101927,0,1320,169,474,82,8);
+  const marquee=print(320,72,(c,w,h)=>{
+    const tint=color.toString(16).padStart(6,'0');
+    const gradient=c.createLinearGradient(0,0,w,0);
+    gradient.addColorStop(0,'#'+tint); gradient.addColorStop(.5,'#163743');
+    gradient.addColorStop(1,'#'+tint);
+    c.fillStyle=gradient; c.fillRect(0,0,w,h);
+    c.strokeStyle='#fee0a0'; c.lineWidth=2; c.strokeRect(5,5,w-10,h-10);
+    c.font='700 34px "Microsoft YaHei",sans-serif';
+    c.textAlign='center';c.textBaseline='middle';c.fillStyle='#fff0c5';
+    c.fillText(title,w/2,h/2+1);
+  });
+  panel(cabinet,marquee,0,1320,174,446,72);
+  for (const x of [-233,233]) lightStrip(cabinet,x<0?0x6ab9c5:0xe091ad,x,1009,152,7,301,6);
+  box(cabinet,0x111920,0,702,300,408,45,9);
+  box(cabinet,0x0d131e,105,431,291,104,138,10);
+  box(cabinet,0x77675a,105,452,298,45,10,4);
+  box(cabinet,0x71523c,105,405,298,41,20,4);
+  for (let i=0;i<5;i++) box(cabinet,0x28353d,-110,469-i*16,291,111,6,5);
+  box(cabinet,0x161d28,0,38,40,526,76,478);
   panel(cabinet,screen,0,1040,148,423,335);
   cylinder(cabinet,0xd84e4d,-151,801,208,22,60,22);
   for (const k of [0,1]) cylinder(cabinet,0xffbf59,82+52*k,792,212,18,20,18);
@@ -312,6 +419,11 @@ function backWallTexture() {
     const wan=c.createLinearGradient(0,0,0,162);
     wan.addColorStop(0,'#332538');wan.addColorStop(1,'#190f23');
     c.fillStyle=wan;c.fillRect(0,0,w,162);
+    for (let i=0;i<4200;i++) {
+      const x=(i*227)%w,y=(i*113)%h;
+      c.fillStyle=i%2 ? '#b58aa612' : '#00000021';
+      c.fillRect(x,y,1+i%3,1.2);
+    }
     for(const y of [14,152,160]){
       c.fillStyle=y===160?'#6c4d55':'#b18b6680';c.fillRect(0,y,w,y===160?4:2);
     }
@@ -340,6 +452,147 @@ function hallSign() {
   });
 }
 
+// Reuse one draw call for repeated trim, lamps and plants of the same material.
+function batchDecorations(group) {
+  const byGeometry = new Map();
+  const candidates = group.children.filter(mesh => mesh.isMesh && !mesh.material.transparent);
+  for (const mesh of candidates) {
+    if (!byGeometry.has(mesh.geometry)) byGeometry.set(mesh.geometry, new Map());
+    const byMaterial = byGeometry.get(mesh.geometry);
+    if (!byMaterial.has(mesh.material)) byMaterial.set(mesh.material, []);
+    byMaterial.get(mesh.material).push(mesh);
+  }
+  for (const byMaterial of byGeometry.values()) {
+    for (const meshes of byMaterial.values()) {
+      if (meshes.length < 3) continue;
+      const batch = new T.InstancedMesh(meshes[0].geometry, meshes[0].material, meshes.length);
+      meshes.forEach((mesh, index) => {
+        mesh.updateMatrix();
+        batch.setMatrixAt(index, mesh.matrix);
+      });
+      group.remove(...meshes);
+      group.add(batch);
+    }
+  }
+}
+
+function glowMap() {
+  return print(128,128,(ctx,w,h) => {
+    const gradient=ctx.createRadialGradient(w/2,h/2,0,w/2,h/2,w/2);
+    for (const [at,alpha] of [[0,'bf'],[.28,'80'],[.58,'28'],[1,'00']]) {
+      gradient.addColorStop(at,'#ffffff'+alpha);
+    }
+    ctx.fillStyle=gradient;
+    ctx.fillRect(0,0,w,h);
+  });
+}
+
+function glow(parent, map, color, x, y, z, width, height, opacity, onFloor = false) {
+  const mesh=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial({
+    map,color,opacity,transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,
+  }));
+  mesh.position.set(x,y,z);
+  if (onFloor) mesh.rotation.x=-Math.PI/2;
+  parent.add(mesh);
+}
+
+function planter(room,x,z) {
+  const pot=0x58464a, leafColors=[0x284f47,0x38685a,0x64836c];
+  cylinder(room,pot,x,104,z,182,208,182);
+  cylinder(room,0xa67f61,x,200,z,191,13,191);
+  cylinder(room,0x282928,x,207,z,170,8,170);
+  for (let i=0;i<9;i++) {
+    const angle=i*Math.PI*2/9, radius=41+(i%3)*12;
+    const leaf=ellipsoid(room,leafColors[i%3],x+Math.cos(angle)*radius,269+i%3*39,
+      z+Math.sin(angle)*radius,54,164+i%3*36,25);
+    leaf.rotation.set(0,-angle,(i%3+2)*.18,'YXZ');
+  }
+}
+
+function buildLounge(room, obstacles) {
+  const x=-2620,z=1590;
+  const sofa=0x774359, base=0x28202b, bronze=0xae825b;
+  box(room,base,x,46,z,950,75,355);
+  box(room,sofa,x,330,z-143,960,345,127);
+  box(room,base,x,135,z,1000,112,394);
+  for (const offset of [-282,0,282]) {
+    box(room,0x935a6d,x+offset,218,z+14,269,104,352);
+    box(room,sofa,x+offset,362,z-77,268,266,48);
+  }
+  for (const side of [-1,1]) {
+    box(room,sofa,x+side*472,240,z,97,175,390);
+    box(room,bronze,x+side*418,40,z+135,20,80,22);
+  }
+  const tx=x+365,tz=z+725;
+  cylinder(room,base,tx,28,tz,375,42,260);
+  cylinder(room,bronze,tx,111,tz,57,165,57);
+  const top=cylinder(room,0x3c4048,tx,215,tz,470,38,330);
+  top.material=new T.MeshStandardMaterial({color:0x47434c,metalness:.28,roughness:.4});
+  cylinder(room,0xddd0bb,tx+95,245,tz,46,19,46);
+  cylinder(room,0x94734a,tx+95,271,tz,31,36,31);
+  planter(room,x-490,z+434);
+  obstacles.push({x,z,w:1050,d:430},{x:tx,z:tz,w:470,d:330},{x:x-490,z:z+434,w:190,d:190});
+}
+
+function buildHallLighting(room, machines, wall, ceiling, floorZ) {
+  const decor=new T.Group();
+  room.add(decor);
+  const brass=0x99765a, dark=0x292333, glass=0xffdeb5, teal=0x76d2c4;
+  const glowTexture=glowMap();
+  const canopyFront=1130;
+  const canopyDepth=canopyFront-wall;
+  box(decor,0x2e2637,0,ceiling+30,(wall+canopyFront)/2,HALL.halfWidth*2,58,canopyDepth);
+  for (const z of [wall+322,canopyFront-110]) {
+    box(decor,0x352839,0,ceiling-55,z,HALL.halfWidth*2,105,128);
+    box(decor,brass,0,ceiling-106,z+35,HALL.halfWidth*2-130,8,39);
+  }
+  for (const x of [-1820,-500,500,1820]) {
+    box(decor,0x312638,x,ceiling-49,(wall+canopyFront)/2,52,92,canopyDepth);
+  }
+  for (const [i,x] of machines.entries()) {
+    const accent=i===1 ? 0xc78858 : 0x627ebd;
+    glow(room,glowTexture,accent,x,1330,wall+116,1570,2260,.32);
+    glow(room,glowTexture,accent,x,9,floorZ,1050,1500,.28,true);
+    const bayHalf=470;
+    const curve=new T.CatmullRomCurve3([
+      new T.Vector3(x-bayHalf,420,wall+126),
+      new T.Vector3(x-bayHalf,1740,wall+126),
+      new T.Vector3(x-bayHalf*.76,1935,wall+126),
+      new T.Vector3(x,2025,wall+126),
+      new T.Vector3(x+bayHalf*.76,1935,wall+126),
+      new T.Vector3(x+bayHalf,1740,wall+126),
+      new T.Vector3(x+bayHalf,420,wall+126),
+    ],false,'centripetal');
+    const frame=new T.Mesh(new T.TubeGeometry(curve,48,12,6,false),new T.MeshStandardMaterial({
+      color:brass,metalness:.65,roughness:.32,
+    }));
+    room.add(frame);
+    const z=310;
+    box(decor,dark,x,ceiling-28,z,617,54,90);
+    box(decor,dark,x,ceiling-57,z,665,48,156);
+    box(decor,brass,x,ceiling-86,z,633,14,132);
+    lightStrip(decor,glass,x,ceiling-96,z,553,11,78);
+    for (const side of [-1,1]) {
+      cylinder(decor,brass,x+side*246,ceiling-130,z,25,86,25);
+      cylinder(decor,dark,x+side*246,ceiling-172,z,110,50,110);
+      cylinder(decor,glass,x+side*246,ceiling-200,z,75,12,75);
+    }
+  }
+  // Wall sconces frame the cabinets and illuminate the timber panels.
+  for (const x of [-2880,-1850,1850,2880]) {
+    box(decor,dark,x,1480,wall+125,104,358,35);
+    box(decor,brass,x,1480,wall+151,70,274,38);
+    lightStrip(decor,glass,x,1480,wall+175,42,208,13);
+    for (const offset of [-34,34]) box(decor,brass,x+offset,1480,wall+184,9,224,22);
+    glow(room,glowTexture,0xefab64,x,1480,wall+112,750,1080,.23);
+  }
+  const {counter,deposit}=SERVICE;
+  glow(room,glowTexture,teal,deposit.x,8,deposit.z+194,1260,1120,.22,true);
+  glow(room,glowTexture,0xeeb46d,counter.x,8,counter.z+197,1220,1150,.26,true);
+  glow(room,glowTexture,0xbe6489,-2465,8,1720,2170,1730,.13,true);
+  batchDecorations(decor);
+}
+
 function floorLight() {
   return print(128,128,(c,w,h) => {
     const light=c.createRadialGradient(w/2,h/2,0,w/2,h/2,w/2);
@@ -352,23 +605,130 @@ function makeServiceCounter(room, station) {
   const desk = new T.Group();
   desk.position.set(station.x, 0, station.z);
   room.add(desk);
-  box(desk,0x201a29,0,240,0,610,480,314);
-  box(desk,0x703755,0,252,161,553,345,19);
-  for(const x of [-258,258]) box(desk,0xad7d54,x,252,176,12,345,7);
-  lightStrip(desk,0xeab88b,0,458,172,560,7,12);
-  box(desk,0x6a5760,0,493,0,650,33,355);
-  box(desk,0x181822,-154,552,76,197,81,77);
-  lightStrip(desk,0x64bdad,-154,562,117,133,18,4);
-  const sign = print(432,112,(c,w,h)=>{
-    c.fillStyle='#251b2b';c.fillRect(0,0,w,h);
-    c.strokeStyle='#b48961';c.lineWidth=3;c.strokeRect(4,4,w-8,h-8);
-    c.font='bold 54px "Microsoft YaHei", sans-serif';
-    c.textAlign='center';c.textBaseline='middle';c.fillStyle='#f3d1a2';
-    c.fillText('服务台 · 取币',w/2,h/2);
+  const walnut=0x674432, darkWood=0x382c29, brass=0xb69a6a, charcoal=0x292f31;
+  const metal = (color, metalness, roughness) => new T.MeshStandardMaterial({color,metalness,roughness});
+  const graphite=metal(charcoal,.28,.44), steel=metal(0xaab6b6,.57,.32);
+  const warmMetal=metal(brass,.44,.38);
+  const wood = print(256,256,(c,w,h)=>{
+    c.fillStyle='#77523f';c.fillRect(0,0,w,h);
+    for(let i=0;i<144;i++){
+      const x=(i*67)%w;
+      c.beginPath();c.moveTo(x,0);c.bezierCurveTo(x+5,65,x-6,185,x+2,h);
+      c.strokeStyle=i%3?'#452f241e':'#c99c7329';c.lineWidth=1+i%3;c.stroke();
+    }
   });
-  for(const x of [-269,269]) box(desk,0x846447,x,689,-102,15,407,15);
-  box(desk,0x885f53,0,870,-102,566,147,18);
-  panel(desk,sign,0,870,-91,544,129);
+  const timber = new T.MeshStandardMaterial({map:wood,roughness:.45});
+  const stone = print(384,256,(c,w,h)=>{
+    c.fillStyle='#d9cdbb';c.fillRect(0,0,w,h);
+    for(let i=1;i<2800;i++){
+      const x=(i*173+i%7*43)%w,y=(i*89+Math.floor(i/19)*73)%h;
+      c.fillStyle=['#a5907938','#faf5e681','#8a847d43'][i%3];
+      c.beginPath();c.moveTo(x,y);c.lineTo(x+1+i%3,y-1);c.lineTo(x+2,y+1+i%2);c.fill();
+    }
+  });
+  const stoneFinish=new T.MeshStandardMaterial({map:stone,roughness:.38});
+  function slab(material,x,y,z,w,h,d){
+    const part=new T.Mesh(cube,material);part.position.set(x,y,z);part.scale.set(w,h,d);desk.add(part);
+    return part;
+  }
+  // Raised plinth and real opening through the front fascia for the payout module.
+  box(desk,darkWood,0,25,-2,603,46,295);
+  slab(timber,-148,246,0,337,400,318);
+  slab(timber,296,246,0,38,400,318);
+  slab(timber,151,88,0,260,87,318);
+  slab(timber,151,419,0,260,60,318);
+  slab(timber,149,251,-103,261,248,100);
+  for(let i=0;i<24;i++){
+    const x=-305+i*13.5;
+    box(desk,i%3===0?0x946c50:walnut,x,242,161,8,367,10);
+  }
+  box(desk,brass,0,438,4,639,6,336);
+  lightStrip(desk,0xffdb9f,0,447,167,631,4,6);
+  slab(stoneFinish,0,464,0,655,29,354);
+
+  const fascia = print(576,160,(c,w,h)=>{
+    c.fillStyle='#303f40';c.fillRect(0,0,w,h);c.fillStyle='#f0dab1';
+    c.textAlign='center';c.font='bold 74px "Microsoft YaHei",sans-serif';c.fillText('会员服务台',w/2,89);
+    c.font='21px sans-serif';c.fillText('M E M B E R   S E R V I C E S',w/2,132);
+  });
+  slab(warmMetal,-148,296,170,265,85,8);
+  panel(desk,fascia,-148,296,175,258,78);
+
+  // Countertop POS, receipt printer and a frosted brass desk lamp.
+  slab(graphite,-132,484,-46,122,8,78);
+  slab(steel,-132,529,-57,27,87,24).rotation.x=-.12;
+  const terminal=new T.Group();
+  terminal.position.set(-132,608,-53);terminal.rotation.x=-.14;desk.add(terminal);
+  box(terminal,charcoal,0,0,0,226,136,15);
+  const pos = print(480,260,(c,w,h)=>{
+    c.fillStyle='#173538';c.fillRect(0,0,w,h);c.fillStyle='#8ac4ab';
+    c.fillRect(0,0,9,h);c.font='23px sans-serif';c.fillText('MEMBER SERVICES',29,48);
+    c.fillStyle='#fff3d8';c.font='bold 52px "Microsoft YaHei",sans-serif';c.fillText('会员取币',28,132);
+    c.strokeStyle='#568781';c.beginPath();c.moveTo(30,160);c.lineTo(448,160);c.stroke();
+    c.fillStyle='#c1dccf';c.font='27px "Microsoft YaHei",sans-serif';c.fillText('确认数量后请在下方取币',30,213);
+  });
+  panel(terminal,pos,0,0,8.4,211,119);
+  slab(graphite,76,505,-40,91,51,85);
+  slab(steel,76,531,-37,78,3,61);
+  box(desk,0x161c1d,76,534,-28,64,3,7);
+  box(desk,0xeae4d8,76,545,-30,53,26,2).rotation.x=-.2;
+  cylinder(desk,brass,-271,484,-103,25,8,25);
+  cylinder(desk,brass,-271,562,-103,4,155,4);
+  const shade=ellipsoid(desk,0xffdfae,-271,640,-103,75,68,75);
+  shade.material=new T.MeshStandardMaterial({color:0xffe1bb,emissive:0xf3ac6a,emissiveIntensity:.43,roughness:.53});
+
+  // A recessed chute behind the bezel, a sloping slide, and an open catch tray.
+  slab(graphite,148,264,78,236,248,13);
+  for(const x of [34,262]) slab(steel,x,261,124,12,251,100);
+  slab(graphite,148,383,132,235,18,87);
+  const label=print(384,80,(c,w,h)=>{
+    c.fillStyle='#303b3c';c.fillRect(0,0,w,h);c.fillStyle='#f1dec0';c.textAlign='center';
+    c.font='bold 39px "Microsoft YaHei",sans-serif';c.fillText('代币领取口',w/2,54);
+  });
+  panel(desk,label,148,355,150,189,37);
+  slab(graphite,148,305,94,99,27,13);
+  slab(steel,148,320,105,115,6,33);
+  slab(steel,148,279,134,89,5,84).rotation.x=.58;
+  lightStrip(desk,0xa9e8ca,148,332,111,84,3,5);
+  slab(steel,148,196,163,229,9,164).rotation.x=.04;
+  slab(steel,148,205,243,230,23,8);
+  for(const x of [36,260]) slab(steel,x,210,165,8,28,159);
+  for(const x of [43,253]) for(const y of [158,376]){
+    const screw=cylinder(desk,0xc0c2b8,x,y,176,4,2,4);
+    screw.rotation.x=Math.PI/2;
+  }
+  batchDecorations(desk);
+
+  const capacity=32;
+  const stamp=print(64,64,(c,w,h)=>{
+    c.fillStyle='#d5b36d';c.fillRect(0,0,w,h);
+    c.strokeStyle='#896b3f';c.lineWidth=3;c.beginPath();c.arc(32,32,27,0,Math.PI*2);c.stroke();
+    c.fillStyle='#fae3a6';c.textAlign='center';c.font='bold 36px Georgia';c.fillText('1',32,44);
+  });
+  const face=new T.MeshStandardMaterial({map:stamp,metalness:.38,roughness:.4});
+  const tokens=new T.InstancedMesh(new T.CylinderGeometry(9,9,2.6,24),[metal(0xb39352,.44,.41),face,face],capacity);
+  tokens.count=0;tokens.frustumCulled=false;tokens.instanceMatrix.setUsage(T.DynamicDrawUsage);desk.add(tokens);
+  const pose=new T.Object3D();
+  function showTokens(amount, elapsed, interval){
+    const emitted=Math.min(amount,Math.floor(elapsed/interval)+1);
+    const visible=Math.min(capacity,emitted);
+    tokens.count=visible;
+    for(let i=0;i<visible;i++){
+      const id=emitted-visible+i, age=elapsed-id*interval;
+      const slot=id%capacity, angle=slot*2.39996, radius=Math.sqrt((slot+.5)/capacity);
+      const slide=Math.min(1,age/.16), fall=Math.min(1,Math.max(0,(age-.16)/.24));
+      const endX=148+Math.cos(angle)*91*radius, endZ=195+Math.sin(angle)*36*radius;
+      const lipX=148+Math.cos(angle)*14;
+      const bounce=fall===1?Math.max(0,1-(age-.4)/.16):0;
+      const restY=201.8-(endZ-163)*.04+(1-radius)*2.6;
+      pose.position.set(lipX+(endX-lipX)*fall,304-44*slide-(260-restY)*fall*fall+5*Math.sin(bounce*Math.PI),
+        107+57*slide+(endZ-164)*fall);
+      pose.rotation.set((1-fall)*.55+bounce*.25,id*2.4,(1-fall)*.25);
+      pose.updateMatrix();tokens.setMatrixAt(i,pose.matrix);
+    }
+    if(visible) tokens.instanceMatrix.needsUpdate=true;
+  }
+  return {group:desk,showTokens,clear(){tokens.count=0;}};
 }
 
 export function buildHall(scene, floorY, stoolDepth, compact = false) {
@@ -384,10 +744,14 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   tile.wrapS=tile.wrapT=T.RepeatWrapping;
   tile.repeat.set(2*halfWidth/525,depth/525);
   const ground=panel(room,tile,0,2,wallZ,2*halfWidth,depth);
+  ground.material=new T.MeshStandardMaterial({map:tile,roughness:.53,metalness:.13});
+  ground.receiveShadow=!compact;
   ground.rotation.x=-Math.PI/2;
   const mat=runner();
   mat.wrapT=T.RepeatWrapping;mat.repeat.y=9;
   const aisle=panel(room,mat,0,5,(frontWallZ+stoolDepth+135)/2,2510,frontWallZ-stoolDepth-135);
+  aisle.material=new T.MeshStandardMaterial({map:mat,roughness:1});
+  aisle.receiveShadow=!compact;
   aisle.rotation.x=-Math.PI/2;
 
   box(room,walnut,0,1200,backWallZ+50,halfWidth*2,2400,100);
@@ -405,6 +769,9 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
       box(room,border,x-sign*22,960,z,162,1920,115);
       lightStrip(room,0xa881d1,x-sign*106,1195,z,9,522,29);
     }
+  }
+  for (const x of [-1270,1270]) {
+    box(room,brass,x,6,(frontWallZ+stoolDepth+135)/2,8,5,frontWallZ-stoolDepth-135);
   }
   box(room,border,0,159,frontWallZ,halfWidth*2,318,80);
   box(room,brass,0,322,frontWallZ,halfWidth*2,12,86);
@@ -432,7 +799,7 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
     }
   }));
   for(const [i,x] of [-halfWidth+620,halfWidth-620].entries()){
-    arcadeProp(room,x,propZ,i%2?0x3f897f:0x823b66,screens[i]);
+    arcadeProp(room,x,propZ,i%2?0x3f897f:0x823b66,screens[i],['星海舰队','天际巡航'][i]);
     obstacles.push({x,z:propZ+115,w:548,d:560});
   }
 
@@ -453,8 +820,10 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   const seats=MACHINE_XS.map(x=>makeStool(room,x,stoolDepth));
   const avatar=makeAvatar(room);
   const { deposit, counter } = SERVICE;
-  const kiosk=makeDepositKiosk(room,deposit.x,deposit.z,deposit.reach);
-  makeServiceCounter(room,counter);
+  const kiosk=makeDepositKiosk(room,deposit.x,deposit.z);
+  const serviceCounter=makeServiceCounter(room,counter);
+  buildLounge(room,obstacles);
+  buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
   obstacles.push({x:deposit.x,z:deposit.z,w:560,d:340},{x:counter.x,z:counter.z,w:650,d:355});
-  return {room,avatar,seats,obstacles,kiosk};
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter};
 }

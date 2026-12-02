@@ -75,7 +75,7 @@ export class PlayHistory {
   renderSessions(data) {
     const totalsTable = element('table');
     const head = totalsTable.createTHead().insertRow();
-    for (const text of ['机台', '总投币', '前槽出币', '侧回收', '奖励币', '取入筐', 'SPIN']) {
+    for (const text of ['机台', '总投币', '前槽出币', '侧回收', '奖励币', '收到随身', 'SPIN']) {
       const th = element('th', text);
       th.scope = 'col';
       head.append(th);
@@ -109,7 +109,7 @@ export class PlayHistory {
       row.append(
         title,
         element('p', `投币 ${counts.tray + counts.carried} 枚（槽币 ${counts.tray} / 随身 ${counts.carried}） · 免费币 ${counts.free}`),
-        element('p', `SPIN ${counts.spins} 次 · 奖励 ${counts.awarded} 枚 · 收入筐 ${counts.collected} 枚 · ${end}`, 'history-muted'),
+        element('p', `SPIN ${counts.spins} 次 · 奖励 ${counts.awarded} 枚 · 收到随身 ${counts.collected} 枚 · ${end}`, 'history-muted'),
       );
       this.content.append(row);
     }

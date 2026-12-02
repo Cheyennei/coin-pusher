@@ -105,9 +105,7 @@ class WorkerMachineUnit {
     this.records = [];
 
     this.nextCid = 1;
-    this.basketRevision = 0;
     this.lastSentTrayRev = -1;
-    this.lastSentBasketRev = -1;
     this.lastSentMetaHash = '';
     this.lastSentSpinKey = '';
     this.lastDropAt = -Infinity;
@@ -139,7 +137,7 @@ class WorkerMachineUnit {
       },
       onOutletJam: (jam) => {
         this.pushToast(jam
-          ? '⛔ 出币口被币堆堵住了！把币收进收币筐腾出空间'
+          ? '⛔ 出币口被币堆堵住了！把槽里的币收到随身腾出空间'
           : '✅ 币堆已降下，出币口恢复出币');
       },
     }, workerData.trayCoins ?? 0);
@@ -220,7 +218,6 @@ class WorkerMachineUnit {
       this.lastSentPc.set(id, { x: r10(c.x), y: r10(c.y), z: r10(c.z), e: 0 });
     }
     this.lastSentTrayRev = this.pusher.trayRevision;
-    this.lastSentBasketRev = this.basketRevision;
   }
 
   _ensureCid(coin) {
@@ -390,10 +387,8 @@ class WorkerMachineUnit {
       this.record(reserved ? 'carried' : 'tray', 1, playId);
       return { spentCarried: Boolean(reserved) };
     }
-    const amount = this.pusher.collectTrayToBasket(reserved);
+    const amount = this.pusher.takeCoinsFromTray(reserved);
     if (amount) {
-      this.pusher.takeFromBasket(amount);
-      this.basketRevision++;
       this.pushSfx('collect');
     }
     return { amount };
@@ -531,14 +526,13 @@ class WorkerMachineUnit {
     return ab;
   }
 
-  encodeStaticBinary(kind) {
-    const isTray = kind === 'tray';
-    const list = isTray ? this.pusher.trayCoins : this.pusher.basketCoins;
-    const rev = isTray ? this.pusher.trayRevision : this.basketRevision;
+  encodeTrayBinary() {
+    const list = this.pusher.trayCoins;
+    const rev = this.pusher.trayRevision;
     const ab = new ArrayBuffer(8 + list.length * 8);
     const buf = Buffer.from(ab);
     let o = 0;
-    buf[o++] = isTray ? 0x02 : 0x03;
+    buf[o++] = 0x02;
     buf[o++] = this.index;
     buf.writeUInt32LE(rev >>> 0, o); o += 4;
     buf.writeUInt16LE(list.length, o); o += 2;
@@ -602,7 +596,6 @@ class WorkerMachineUnit {
     const transfers = [];
     let dynAb = null;
     let trayAb = null;
-    let basketAb = null;
 
     if (this.dirtyDynamic) {
       this.dirtyDynamic = false;
@@ -611,13 +604,8 @@ class WorkerMachineUnit {
     }
     if (this.pusher.trayRevision !== this.lastSentTrayRev) {
       this.lastSentTrayRev = this.pusher.trayRevision;
-      trayAb = this.encodeStaticBinary('tray');
+      trayAb = this.encodeTrayBinary();
       transfers.push(trayAb);
-    }
-    if (this.basketRevision !== this.lastSentBasketRev) {
-      this.lastSentBasketRev = this.basketRevision;
-      basketAb = this.encodeStaticBinary('basket');
-      transfers.push(basketAb);
     }
 
     let meta = null;
@@ -632,14 +620,13 @@ class WorkerMachineUnit {
     const ann = this.announcements.length ? this.announcements.splice(0) : null;
     const records = this.records.length ? this.records.splice(0) : null;
 
-    if (!dynAb && !trayAb && !basketAb && !meta && !ev && !ann && !records) return;
+    if (!dynAb && !trayAb && !meta && !ev && !ann && !records) return;
 
     parentPort.postMessage({
       type: 'delta',
       i: this.index,
       dynAb,
       trayAb,
-      basketAb,
       meta,
       ev,
       ann,
@@ -652,8 +639,7 @@ class WorkerMachineUnit {
 
   emitFull(targetToken = null) {
     const dynAb = this.encodeBinaryFrame(true);
-    const trayAb = this.encodeStaticBinary('tray');
-    const basketAb = this.encodeStaticBinary('basket');
+    const trayAb = this.encodeTrayBinary();
     const meta = this.packMeta(true);
     parentPort.postMessage({
       type: 'full',
@@ -661,12 +647,11 @@ class WorkerMachineUnit {
       targetToken,
       dynAb,
       trayAb,
-      basketAb,
       meta,
       trayCount: this.pusher.trayCount,
       totalInserted: this.totalInserted,
       coinCount: this.pusher.coins.length,
-    }, [dynAb, trayAb, basketAb]);
+    }, [dynAb, trayAb]);
   }
 }
 

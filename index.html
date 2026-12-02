@@ -16,23 +16,23 @@
     "./js/config.js": "./js/config.js?v=0f51a21b5e",
     "./js/deck-seed.js": "./js/deck-seed.js?v=aca9e063fd",
     "./js/hall-chat.js": "./js/hall-chat.js?v=41d4da7288",
-    "./js/hall-network.js": "./js/hall-network.js?v=ec2486feda",
-    "./js/hall-world.js": "./js/hall-world.js?v=4881450918",
-    "./js/hall.js": "./js/hall.js?v=71f595b485",
+    "./js/hall-network.js": "./js/hall-network.js?v=934ff4aac3",
+    "./js/hall-world.js": "./js/hall-world.js?v=a882c8970f",
+    "./js/hall.js": "./js/hall.js?v=96f9e2fa50",
     "./js/jackpots.js": "./js/jackpots.js?v=90e5cebd90",
-    "./js/main.js": "./js/main.js?v=dd60654edc",
-    "./js/physics.js": "./js/physics.js?v=0ed331e5c0",
-    "./js/play-history.js": "./js/play-history.js?v=91040b4470",
+    "./js/main.js": "./js/main.js?v=d7d6753457",
+    "./js/physics.js": "./js/physics.js?v=269abff3ed",
+    "./js/play-history.js": "./js/play-history.js?v=45d3bd5274",
     "./js/rigid-deck.js": "./js/rigid-deck.js?v=30a8085dba",
     "./js/rule-plates.js": "./js/rule-plates.js?v=3d93758012",
-    "./js/scene.js": "./js/scene.js?v=f93d8fbf58",
+    "./js/scene.js": "./js/scene.js?v=b5c2bc7e83",
     "./js/screen.js": "./js/screen.js?v=24460580be",
     "./js/service-layout.js": "./js/service-layout.js?v=da7680761a"
   }
 }
   </script>
   <!-- import-map:end -->
-  <link rel="stylesheet" href="style.css?v=d59b0fd27b" />
+  <link rel="stylesheet" href="style.css?v=c53c7fbd1e" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -103,9 +103,8 @@
               <button data-move="ArrowRight" aria-label="向右">→</button>
             </div>
             <div class="hall-wallet" id="hall-wallet">
-              <span>🧺 收币筐 <b id="hall-basket">0</b></span>
               <span>💳 账户 <b id="hall-card">0</b></span>
-              <span hidden>🪙 随身 <b id="hall-carried">0</b></span>
+              <span>🪙 随身 <b id="hall-carried">0</b></span>
             </div>
           </div>
           <div class="cloud-switcher" id="cloud-switcher" hidden aria-label="云端三连机实时切换">
@@ -191,7 +190,7 @@
         <section class="panel-card jam-panel" id="jam-panel" hidden aria-label="机前收币">
           <div class="jam-title">机前收币槽</div>
           <button type="button" class="jam-btn" id="btn-collect" aria-describedby="collect-progress">
-            <span>收币进筐</span>
+            <span>收到随身</span>
           </button>
           <small id="collect-progress"></small>
         </section>
@@ -284,26 +283,21 @@
 
   <!-- 存币机：倒币、旋转数币、入卡 -->
   <dialog id="deposit-dialog" aria-label="存币机">
-    <form method="dialog" class="deposit-close"><button type="submit">✕</button></form>
-    <h2>🏦 存币机 · COIN DEPOSIT</h2>
+    <h2>自助存币机</h2>
     <div class="deposit-body">
-      <div class="deposit-hopper" id="deposit-hopper">
-        <div class="hopper-coins" id="hopper-coins"></div>
-        <div class="hopper-base">投币口</div>
-      </div>
       <div class="deposit-counter">
         <span class="counter-label">本次数币</span>
         <strong id="deposit-count">0</strong>
       </div>
       <div class="deposit-card">
-        <span>💳 会员卡余额</span>
+        <span>会员卡余额</span>
         <strong id="deposit-card">0</strong>
       </div>
-      <p class="deposit-tip" id="deposit-tip">把收币筐里的币倒进数币口，机器会旋转逐枚点数</p>
+      <p class="deposit-tip" id="deposit-tip">把随身代币倒进数币口，机器会旋转逐枚点数存入账户</p>
     </div>
     <div class="deposit-actions">
-      <button type="button" class="deposit-btn primary" id="btn-deposit-all">🧺 倒入整筐（0 枚）</button>
-      <button type="button" class="deposit-btn" id="btn-deposit-cancel">取消</button>
+      <button type="button" class="deposit-btn primary" id="btn-deposit-all">存入随身（0 枚）</button>
+      <button type="button" class="deposit-btn" id="btn-deposit-cancel">离开</button>
     </div>
   </dialog>
 
@@ -346,6 +340,6 @@
       login.showModal();
     }
   </script>
-  <script type="module" src="js/main.js?v=dd60654edc"></script>
+  <script type="module" src="js/main.js?v=d7d6753457"></script>
 </body>
 </html>

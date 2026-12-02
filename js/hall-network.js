@@ -192,12 +192,12 @@ export class HallNetwork {
       } else if (msg.type === 'drop_unfunded') {
         game.onUnfundedDrop(msg.unit);
       } else if (msg.type === 'withdrawn') {
-        h.showCounterStatus(`已取出 ${msg.amount} 枚代币，可前往机台投币`);
+        h.onWithdrawal(msg.amount);
       } else if (msg.type === 'service_error') {
         h.showCounterStatus(msg.text);
         h.refreshDepositButton();
-      } else if (msg.type === 'basket_drained') {
-        h.onCloudBasketDrained?.(msg.amount, msg.cardCoins);
+      } else if (msg.type === 'deposited' || msg.type === 'basket_drained') {
+        h.onCloudDeposited?.(msg.amount, msg.cardCoins);
       } else if (msg.type === 'correct') {
         h.player.position.set(msg.x, 0, msg.z);
         this.lastPose = null;
@@ -312,10 +312,10 @@ export class HallNetwork {
     return this.send({ type: 'watch', unit });
   }
 
-  sendDrainBasket() {
+  sendDepositCarried() {
     if (!this.cloud) return false;
     this.move();
-    return this.send({ type: 'drain_basket' });
+    return this.send({ type: 'deposit_carried' });
   }
 
   move() {

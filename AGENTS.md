@@ -25,7 +25,7 @@
 | **服务器部署目录** | `/opt/coin-pusher/current` → `/opt/coin-pusher/releases/<commit>` | 原子软链发布，生产服务使用 Node.js |
 | **systemd 服务配置** | `server/deploy/coin-pusher.service` | 安装至 `/etc/systemd/system/`，`systemctl enable --now coin-pusher` |
 | **Nginx 反代配置** | `server/deploy/nginx.conf` | 将 `/` 与 `/ws`（含 WebSocket Upgrade）反代至 `127.0.0.1:8766` |
-| **大厅外观版本** | `starlight1` | 仅替换前端文件即可更新大厅。先发布 JS 和 CSS，再发布 `index.html`，无需重启权威机台进程 |
+| **大厅外观** | `js/hall-world.js` | 修改后运行 `npm run versions`。大厅、存币机和服务台取币装置由前端渲染，发布时可保留联机进程 |
 | **推盘物理版本** | `contact2` | Worker 和单机模式使用本地 Rapier 0.17.3。联机手机仅接收位置与旋转。发布包需包含 vendor/rapier-0.17.3；OUT 预警的时序和投币归属由 Worker 同步 |
 | **联机机台状态** | `$STATE_DIRECTORY/machine-1.json` 至 `machine-3.json` | 每 3 秒原子覆盖快照，SIGTERM 时完整保存。首次发布可从上一版本的联机画面导入静止机台 |
 | **游玩账本** | `$STATE_DIRECTORY/play-ledger.jsonl` | 按账号记录入座场次与奖励，保存三台机的独立总统计和共享奖池。公网静态路由不提供该文件 |
@@ -33,6 +33,7 @@
 | **OUT 概率** | `out15` | 每个亮起的独立图案按 15% 概率抽取，由 Worker 和单机模式共用同一判定 |
 | **浏览器自动登录** | `remember1` | 最近一次成功进入游戏厅起 30 天，登录凭证摘要随账户写入状态目录，服务重启后可继续验证 |
 | **账户数据** | `/var/lib/coin-pusher/accounts.json` | systemd 用 `StateDirectory=coin-pusher` 提供可写目录。部署包含后台改动的版本时先更新服务单元，再切换版本并重启 |
+| **账户管理后台** | `http://127.0.0.1:8767/` | 在有服务器 SSH 权限的电脑运行 `pwsh -File server/deploy/open-admin.ps1`。此页面经 SSH 转发至权限为 0600 的 Unix socket，公网站点未映射该入口 |
 | **GitHub Pages 默认联机** | `wss://121.41.208.184/ws`（可在 `index.html` 的 `<meta name="hall-server">` 配置域名） | 后端默认允许 `https://cheyennei.github.io`，其他来源通过环境变量 `HALL_ORIGINS` 添加 |
 | **本机单人开发预览** | `python -m http.server 8765` → `http://localhost:8765/?solo` | 仅静态文件，直接进入单人模式 |
 | **本机多人联机调试** | `node server/cloud-arcade.mjs` → `http://127.0.0.1:8766/` | 用 `.arcade-state/account-invites.json` 预建联机账号 |
@@ -179,6 +180,23 @@
 
 23. **OUT 概率调整（`v=out15`）**
    - 每个实际亮起的不同图案独立按 15% 概率抽取 OUT。同图案重合仍只抽一次，沿用黄灯预警、派奖暂停和投币时机保护。
+
+24. **游戏厅空间与照明**
+   - 大厅新增实体黄铜机位拱框、壁灯、吊灯、织纹地毯、石纹地砖、休息座椅及服务台细节。重复灯具以实例批渲染，光晕使用共享贴图。休息区的家具纳入漫游碰撞，服务台、存币机和三台推币机沿用原有坐标。
+
+25. **自助存币机模型**
+   - 站立操作高度的烤漆柜体、内凹金属料斗、分币盘与传感器罩、读卡区和带锁检修门。打开存币机时切到机前视角，数币盘和斗内代币按现有计数进度运动。
+   - 每枚数币用时 27.5 毫秒。关闭面板、入座游玩或围观时，按已过去的实际时间继续计数。联机余额采用服务端的最新钱包记录。
+
+26. **会员服务台与实体取币口**
+   - 在服务台操作时展示柜台前方的取币特写。服务端确认成功后，代币从内嵌出币口沿滑道落入接币盘。大额取币对动画采样，实际金额由服务端钱包结算。
+
+27. **账户管理后台**
+   - 支持创建账户、编辑备注、重置密码、调整存币余额、停用、删除和恢复。删除保留账户及历史账目，重置密码、停用或删除时吊销自动登录并断开玩家连接。后台可查看在线账户、机台占用和每个账号近 100 条管理记录。
+
+28. **取消收币筐，改为槽币直入随身与随身直存账户**
+   - 移除机台旁 3D 收币筐模型、筐内硬币实例渲染、二进制 `0x03` 帧及账户 `basket` 字段（加载旧 `accounts.json` 时自动将残留 `basket` 无损并入 `carried` 随身代币，零丢币）。
+   - 机前「收到随身」按钮直接从币槽堆顶取币（`PusherPhysics.takeCoinsFromTray`）转入随身余额（无 1000 枚筐容上限）；自助存币机（`deposit_carried`，兼容旧消息名）直接将随身代币经旋转数币存入账户余额；大厅钱包、游玩记录与管理后台同步移除收币筐列。
 
 ## 5. 多 AI 协作约定与避坑指南
 

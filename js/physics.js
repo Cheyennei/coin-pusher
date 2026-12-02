@@ -752,7 +752,6 @@ export class PusherPhysics {
     this.coins = [];
     this.fallingCoins = [];
     this.trayCoins = [];   // 掉落在下方不锈钢硬币槽中真实堆积的硬币
-    this.basketCoins = []; // 从币槽收集进机前收币筐的硬币
     this.pickupCoins = []; // 玩家投币时从硬币槽取出塞入投币口的飞行动效
     this.sideLostCount = 0;
 
@@ -953,53 +952,14 @@ export class PusherPhysics {
     return true;
   }
 
-  // ---------- 收币筐：把币槽里堆积的币一枚枚捡进筐里 ----------
-  basketLayers() {
-    return Math.max(1, Math.floor((CABINET.basketWall - CABINET.basketFloor - this.H) / this.H));
-  }
-
-  basketLayout() {
-    const { basketHalfW: halfWidth, basketBackZ: back, basketFrontZ: front } = CABINET;
-    const pitch = this.R * 1.9;
-    const columns = Math.max(1, Math.floor((halfWidth * 2 - this.R * 2) / pitch) + 1);
-    const rows = Math.max(1, Math.floor((front - back - this.R * 2) / pitch) + 1);
-    return { halfWidth, back, pitch, columns, cells: columns * rows };
-  }
-
-  basketCapacity() {
-    return this.basketLayout().cells * this.basketLayers();
-  }
-
-  basketPosition(slot, layout) {
-    const { halfWidth, back, pitch, columns, cells } = layout;
-    const cell = slot % cells;
-    return {
-      x: -halfWidth + this.R + (cell % columns) * pitch,
-      y: back + this.R + Math.floor(cell / columns) * pitch,
-      z: CABINET.basketFloor + this.H + Math.floor(slot / cells) * this.H,
-    };
-  }
-
-  /** 把币槽里的币一枚枚捡进收币筐；返回本次拾取数量 */
-  collectTrayToBasket(count) {
-    const layout = this.basketLayout();
-    const capacity = layout.cells * this.basketLayers();
-    let moved = 0;
-    while (this.trayCoins.length && moved < count && this.basketCoins.length < capacity) {
-      const c = this._removeTrayCoinAt(this.highestTrayCoinIndex());
-      const position = this.basketPosition(this.basketCoins.length, layout);
-      position.x += (Math.random() - .5) * 6;
-      position.y += (Math.random() - .5) * 6;
-      this.basketCoins.push({ ...position, rot: Math.random() * Math.PI * 2, tint: c.tint });
-      moved++;
+  /** 把币槽里的币从堆顶直接收到随身；返回本次实际收走数量 */
+  takeCoinsFromTray(count) {
+    let taken = 0;
+    while (this.trayCoins.length && taken < count) {
+      this._removeTrayCoinAt(this.highestTrayCoinIndex());
+      taken++;
     }
-    // Only a highest coin was removed, so no remaining coin lost its support.
-    return moved;
-  }
-
-  /** 从筐里倒出 count 枚币（供存币机数币），返回实际倒出的币 */
-  takeFromBasket(count) {
-    return this.basketCoins.splice(Math.max(0, this.basketCoins.length - count), count);
+    return taken;
   }
 
   /** 币堆高度达到限高即判堵塞（带滞回，恢复需要多留出 2.5 枚币的空间） */
