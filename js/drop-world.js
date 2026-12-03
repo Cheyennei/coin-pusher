@@ -220,7 +220,7 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     new T.PlaneGeometry(250, 68),
     new T.MeshBasicMaterial({ map: lowerPlateTex, toneMapped: false })
   );
-  lowerPlate.position.set(0, 285, 316);
+  lowerPlate.position.set(0, 285, 342);
   group.add(lowerPlate);
 
   // 2. 16 孔旋转大奖圆盘（位于 y = DROP_GEOM.wheelY = 620）
@@ -257,19 +257,32 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     );
   }
 
-  // 正前方落点金色瞄准光圈（固定不动，正对机械爪铅垂线 (0, wheelY + 4, holeRadius)）
-  const reticle = new T.Mesh(
-    new T.RingGeometry(27, 35, 32),
+  // 正前方落点双层荧光瞄准光圈（固定不动，正对机械爪铅垂线 (0, wheelY + 6, holeRadius)）
+  const reticle = new T.Group();
+  reticle.position.set(0, DROP_GEOM.wheelY + 6, DROP_GEOM.holeRadius);
+  const reticleOuter = new T.Mesh(
+    new T.RingGeometry(28, 39, 32),
     new T.MeshBasicMaterial({
-      color: 0xffe066,
+      color: 0xffe03b,
       side: T.DoubleSide,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.92,
       toneMapped: false,
     })
   );
-  reticle.rotation.x = -Math.PI / 2;
-  reticle.position.set(0, DROP_GEOM.wheelY + 3.5, DROP_GEOM.holeRadius);
+  reticleOuter.rotation.x = -Math.PI / 2;
+  const reticleInner = new T.Mesh(
+    new T.RingGeometry(23, 27, 32),
+    new T.MeshBasicMaterial({
+      color: 0xffffff,
+      side: T.DoubleSide,
+      transparent: true,
+      opacity: 0.95,
+      toneMapped: false,
+    })
+  );
+  reticleInner.rotation.x = -Math.PI / 2;
+  reticle.add(reticleOuter, reticleInner);
   group.add(reticle);
 
   // 3. 4 根流光立柱与 360° 高透亚克力圆筒罩 (y = 620 ~ 1460)
@@ -336,12 +349,13 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   addCyl(group, crimsonPanel, 0, 1766, 0, 305, 36, octGeo);
   addCyl(group, neonGold, 0, 1790, 0, 260, 12, octGeo);
 
+  addBox(group, brass, 0, 1610, 344, 404, 170, 10);
   const headerTex = makeCanvasTex(640, 260);
   const headerScreen = new T.Mesh(
     new T.PlaneGeometry(390, 158),
     new T.MeshBasicMaterial({ map: headerTex, toneMapped: false })
   );
-  headerScreen.position.set(0, 1610, 322);
+  headerScreen.position.set(0, 1610, 351);
   group.add(headerScreen);
 
   // 6. 在飞红球 & 黄金狂暴瀑布球 InstancedMesh
@@ -373,11 +387,11 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     camera.updateProjectionMatrix();
 
     // 机台 group.rotation.y = -π/2，因此局部 +Z 对应世界 -X 方向！
-    // 相机站在机台正前方（世界 x = station.x - dist, z = station.z）偏高处俯视，同时尽收顶部彩金屏、机械爪和整块 16 孔大转盘！
-    const dist = portrait ? Math.max(1520, 980 / aspect) : Math.max(1460, 1380 / Math.min(1.35, aspect));
+    // 相机站在机台正前方（世界 x = station.x - dist, z = station.z）完整收入顶部皇冠彩金大屏、机械双爪、16孔转盘与拍击控台！
+    const dist = portrait ? Math.max(1820, 1120 / aspect) : Math.max(1780, 1650 / Math.min(1.4, aspect));
     const baseY = room.position.y;
-    camera.position.set(station.x - dist, baseY + 1320, station.z);
-    camera.lookAt(station.x, baseY + 935, station.z);
+    camera.position.set(station.x - dist, baseY + 1440, station.z);
+    camera.lookAt(station.x, baseY + 1095, station.z);
     return camera;
   }
 
@@ -448,7 +462,9 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     wheelGroup.rotation.y = wAngle;
 
     // 瞄准光圈呼吸闪烁
-    reticle.material.opacity = 0.58 + 0.28 * Math.sin(nowServerMs * 0.008);
+    const pulse = 0.72 + 0.28 * Math.sin(nowServerMs * 0.009);
+    reticleOuter.material.opacity = pulse;
+    reticle.scale.setScalar(0.97 + 0.05 * pulse);
     slapBtnMesh.position.y = 36 - slapAnim * 8;
 
     const balls = state?.balls || [];
