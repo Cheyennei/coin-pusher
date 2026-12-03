@@ -256,11 +256,19 @@ test('makeHorseDerbyTable builds 3D meshes and animates betting, racing, and res
     assert.equal(obstacles.length, 1);
 
     const eng = new HorseDerbyEngine({ rng: makeSeededRng(2026) });
-    table.update(eng.publicState(Date.now()), 1.0);
+    assert.equal(table.update(eng.publicState(Date.now()), 1.0), null);
+    const landscape = table.frameCamera(1.8);
+    assert.ok(landscape.isOrthographicCamera);
+    assert.ok(landscape.right > landscape.top);
+    const portrait = table.frameCamera(0.55);
+    assert.ok(portrait.top > portrait.right);
+    assert.ok(portrait.position.x > 0);
     eng.startRacing(Date.now(), [4, 1]);
-    table.update({ ...eng.publicState(Date.now()), liveElapsedMs: 6000 }, 2.5);
+    const racing = table.update({ ...eng.publicState(Date.now()), liveElapsedMs: 6000 }, 2.5);
+    assert.deepEqual(racing.map(horse => horse.rank), [1, 2, 3, 4, 5, 6]);
     eng.finishRaceAndSettle(Date.now());
-    table.update(eng.publicState(Date.now()), 4.0);
+    const finish = table.update(eng.publicState(Date.now()), 4.0);
+    assert.deepEqual(finish.slice(0, 2).map(horse => horse.id), [4, 1]);
   } finally {
     globalThis.document = prevDoc;
   }

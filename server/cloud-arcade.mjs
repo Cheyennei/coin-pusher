@@ -21,6 +21,7 @@ import { JackpotBank } from './jackpot-bank.mjs';
 import { Accounts } from './accounts.mjs';
 import { nearbyService } from '../js/service-layout.js';
 import { HorseDerbyEngine, DERBY_MAX_BET, QUINELLA_PAIRS } from '../js/horse-derby.js';
+import { MonsterDropEngine, DROP_MULTIPLIERS } from '../js/monster-drop.js';
 import { jackpotContribution } from '../js/jackpots.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
 import { createAdminServer } from './admin.mjs';
@@ -132,6 +133,23 @@ export class CloudArcade {
       getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
       onRoundChange: () => this.broadcastDerbyState(),
       onSettle: (settlement) => this._handleDerbySettle(settlement),
+    });
+
+    // 全厅共享《超级落球大转盘》权威引擎（同步旋转相位、彩金池、D-R-O-P 四灯与 20 球黄金瀑布）
+    this.monsterDrop = new MonsterDropEngine({
+      getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
+      onBallSpawn: (ball, eng) => {
+        const packet = JSON.stringify({
+          type: 'drop_spawn',
+          serverNow: Date.now(),
+          jackpot: eng.jackpotDisplay,
+          ball,
+        });
+        for (const g of this.guests.values()) {
+          if (g.ws?.readyState === 1) g.ws.send(packet);
+        }
+      },
+      onBallSettle: (res) => this._handleMonsterDropSettle(res),
     });
 
     this.ready = Promise.all(
@@ -366,6 +384,42 @@ export class CloudArcade {
       const packet = JSON.stringify({ type: 'cloud_tick', u: [], ann });
       for (const g of this.guests.values()) {
         if (g.ws?.readyState === 1) g.ws.send(packet);
+      }
+    }
+  }
+
+  _handleMonsterDropSettle(res) {
+    if (res.coinsWon > 0) {
+      try {
+        this.accounts.change(res.playerId, 0, res.coinsWon);
+        this.sendWallet(res.playerId);
+      } catch (err) {
+        console.error('Unable to credit monster drop payout:', err);
+      }
+    }
+
+    const personalPacket = JSON.stringify({ type: 'drop_settle', ...res });
+    const metaPacket = JSON.stringify({
+      type: 'drop_meta',
+      jackpot: res.jackpot,
+      litLetters: res.litLetters,
+      pendingFrenzy: this.monsterDrop.pendingSpawns.length,
+      recentWins: this.monsterDrop.recentWins,
+    });
+
+    for (const g of this.guests.values()) {
+      if (g.ws?.readyState !== 1) continue;
+      g.ws.send(metaPacket);
+      if (g.accountId === res.playerId) g.ws.send(personalPacket);
+    }
+
+    if (res.kind === 'jackpot' || res.frenzyTriggered > 0 || res.coinsWon >= 50) {
+      const text = res.frenzyTriggered > 0
+        ? `🌋 ${res.name || '玩家'} 在超级落球王触发「${res.title}」！`
+        : `🔴 ${res.name || '玩家'} 在超级落球王命中「${res.title}」（+${res.coinsWon} 币）！`;
+      const annPacket = JSON.stringify({ type: 'cloud_tick', u: [], ann: [{ text, unit: 'drop' }] });
+      for (const g of this.guests.values()) {
+        if (g.ws?.readyState === 1) g.ws.send(annPacket);
       }
     }
   }
@@ -688,6 +742,53 @@ export class CloudArcade {
       };
     }
 
+    if (kind === 'drop_ball') {
+      if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, 'drop')) {
+        return { type: 'drop_error', text: '请走到大厅右侧超级落球大转盘前再拍球发射' };
+      }
+      const mult = Number.isInteger(msg.mult) ? msg.mult : 1;
+      if (!DROP_MULTIPLIERS.includes(mult)) {
+        return { type: 'drop_error', text: '落球倍率无效' };
+      }
+      const now = Date.now();
+      // 先探测是否可直接用免费球发射
+      const probe = this.monsterDrop.requestDrop(g.accountId, {
+        mult,
+        name: g.displayName,
+        nowMs: now,
+        funded: false,
+      });
+      if (probe.ok) {
+        return { type: 'drop_ok', freeBalls: probe.freeBalls, cost: 0 };
+      }
+      if (!probe.needsCoins) {
+        return { type: 'drop_error', text: probe.error || '当前无法发射' };
+      }
+      const cost = probe.needsCoins;
+      const wallet = this.wallet(g);
+      if (wallet.carried < cost) {
+        return { type: 'drop_error', text: `随身代币不足（需 ${cost} 枚），请先去服务台取币` };
+      }
+      this.accounts.change(g.accountId, 0, -cost);
+      const jpCount = Math.max(1, Math.floor(cost / 4));
+      for (let k = 0; k < jpCount; k++) {
+        const { index, cents } = jackpotContribution();
+        this.jackpots.add(index, cents);
+      }
+      const fired = this.monsterDrop.requestDrop(g.accountId, {
+        mult,
+        name: g.displayName,
+        nowMs: now,
+        funded: true,
+      });
+      if (!fired.ok) {
+        this.accounts.change(g.accountId, 0, cost);
+        return { type: 'drop_error', text: fired.error || '发射失败，已退回代币' };
+      }
+      this.sendWallet(g.accountId);
+      return { type: 'drop_ok', freeBalls: fired.freeBalls, cost: fired.cost };
+    }
+
     if (kind === 'withdraw' || kind === 'deposit_carried' || kind === 'drain_basket') {
       const wallet = this.wallet(g);
       const service = kind === 'withdraw' ? 'counter' : 'deposit';
@@ -715,7 +816,9 @@ export class CloudArcade {
   }
 
   flushHall() {
-    this.derby.tick(Date.now());
+    const now = Date.now();
+    this.derby.tick(now);
+    this.monsterDrop.tick(now);
     if (this.derbyPoolDirty) {
       this.derbyPoolDirty = false;
       const poolPacket = JSON.stringify({
@@ -900,6 +1003,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           players: arcade.hallSnapshot(),
           chat: arcade.hallChat,
           derby: arcade.derby.publicState(now, guest.accountId),
+          monsterDrop: arcade.monsterDrop.publicState(now, guest.accountId),
           machines: arcade.unitCache.map(c => ({ i: c.index, meta: { ...c.meta, jp: arcade.jackpots.display() } })),
         }));
         for (let i = 0; i < MACHINE_COUNT; i++) {

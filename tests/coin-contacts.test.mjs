@@ -140,6 +140,47 @@ test('a supported overhang stays put and an unsupported coin tips into the front
   assert.equal(p.sideLostCount,0);
 });
 
+test('an angled token rests at an exact pose until its supporting token moves away', () => {
+  for (const compact of [false, true]) {
+    const p = new PusherPhysics({}, 0);
+    const base = p.makeCoin(0,320,0);
+    const bridge = p.makeCoin(1.42*p.R,320,p.H+2);
+    base.rot = .37;
+    bridge.rot = 1.13;
+    p.coins = [base,bridge];
+    const advance = frames => { for (let i=0; i<frames; i++) p.update(1/60,compact); };
+    const pose = () => [bridge.x,bridge.y,bridge.z,...Object.values(bridge.q)];
+    advance(180);
+    assert.ok(bridge.sleeping && inclination(bridge) > .08);
+    const resting = pose();
+    for (let i=0; i<240; i++) {
+      advance(1);
+      assert.deepEqual(pose(),resting);
+    }
+    // Remove the actual supporting body through the normal deck update.
+    p.coins = [bridge];
+    advance(120);
+    assert.ok(inclination(bridge) < .05 && bridge.z < .3);
+    p.deck.world.free();
+  }
+});
+
+test('a fresh impact wakes a resting coin and carries it along the deck', () => {
+  for (const compact of [false, true]) {
+    const p = new PusherPhysics({},0);
+    const target = p.makeCoin(0,310,0);
+    p.coins = [target];
+    for (let i=0;i<120;i++) p.update(1/60,compact);
+    assert.ok(target.sleeping);
+    const incoming = p.makeCoin(0,310-2*p.R-3,0);
+    incoming.vy = 140;
+    p.coins.push(incoming);
+    for (let i=0;i<28;i++) p.update(1/60,compact);
+    assert.ok(target.y > 312);
+    p.deck.world.free();
+  }
+});
+
 test('repeated drops into one crowded deck lane conserve every coin and produce finite rigid poses', () => {
   const p = new PusherPhysics({},0);
   const count = p.coins.length;

@@ -269,6 +269,28 @@ class ArcadeAudio {
     this.tone(1320, 0.045, 'triangle', 0.085, 0, 1760);
   }
 
+  /** 超级落球机机械爪电磁阀开爪声 */
+  playBallRelease() {
+    this.tone(920, 0.045, 'triangle', 0.09, 0, 520);
+    this.tone(1680, 0.03, 'sine', 0.06, 0.015, 1240);
+  }
+
+  /** 高弹橡胶大球撞击旋转转盘胶圈“咚！”声 */
+  playBallBounce(step = 0) {
+    const base = step === 0 ? 210 : 285;
+    this.tone(base, 0.095, 'sine', 0.13, 0, base * 0.52);
+    this.tone(base * 2.1, 0.045, 'triangle', 0.065, 0, base * 1.2);
+  }
+
+  /** 触发 MONSTER DROP 20球瀑布或超级彩金狂欢警报 */
+  playMonsterSiren() {
+    const notes = [440, 554, 659, 880, 1108, 1318, 1760];
+    notes.forEach((n, i) => {
+      this.tone(n, 0.14, 'sawtooth', 0.075, i * 0.065, n * 1.12);
+      this.tone(n * 0.5, 0.14, 'triangle', 0.085, i * 0.065);
+    });
+  }
+
   playStackAdd(level) {
     const base = 523 * Math.pow(1.14, level);
     this.tone(base, 0.11, 'triangle', 0.11, 0, base * 1.15);

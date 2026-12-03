@@ -165,6 +165,7 @@ export class HallNetwork {
           game.applyCloudMachines(msg.machines, true);
         }
         if (msg.derby) h.derby?.receiveServerState(msg.derby);
+        if (msg.monsterDrop) h.dropGame?.receiveWelcomeState(msg.monsterDrop);
         this.chat.connect(msg);
         this.snapshot(msg.players);
         if (msg.self.seat !== null) h.sit(msg.self.seat);
@@ -212,6 +213,19 @@ export class HallNetwork {
         }
       } else if (msg.type === 'derby_result') {
         h.derby?.onPersonalResult(msg);
+      } else if (msg.type === 'drop_spawn') {
+        h.dropGame?.receiveBallSpawn(msg);
+      } else if (msg.type === 'drop_meta') {
+        h.dropGame?.receiveMeta(msg);
+      } else if (msg.type === 'drop_settle') {
+        h.dropGame?.onPersonalSettle(msg);
+      } else if (msg.type === 'drop_ok') {
+        if (h.dropGame) {
+          h.dropGame.freeBalls = msg.freeBalls ?? h.dropGame.freeBalls;
+          if (h.dropGame.open) h.dropGame.renderHUD();
+        }
+      } else if (msg.type === 'drop_error') {
+        h.dropGame?.receiveError(msg.text);
       } else if (msg.type === 'correct') {
         h.player.position.set(msg.x, 0, msg.z);
         this.lastPose = null;

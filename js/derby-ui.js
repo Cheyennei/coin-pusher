@@ -65,6 +65,20 @@ export class HorseDerbyController {
     this.phaseBadgeEl = document.getElementById('derby-phase-badge');
     this.specialBadgeEl = document.getElementById('derby-special-badge');
     this.timerEl = document.getElementById('derby-timer');
+    this.orderEl = document.getElementById('derby-order');
+    this.rankNodes = DERBY_HORSES.map(() => {
+      const node = document.createElement('li');
+      node.append(document.createElement('small'), document.createElement('b'), document.createElement('span'));
+      this.orderEl.querySelector('ol').appendChild(node);
+      return node;
+    });
+    // Keep the WebGL viewport between the measured toolbar and betting slip.
+    const view = document.getElementById('derby-view');
+    const measure = () => {
+      this.viewport = { x: view.offsetLeft, top: view.offsetTop, w: view.clientWidth, h: view.clientHeight };
+    };
+    new ResizeObserver(measure).observe(view);
+    this.measureView = measure;
     this.historyEl = document.getElementById('derby-history');
     this.carriedEl = document.getElementById('derby-carried');
     this.myBetEl = document.getElementById('derby-my-bet');
@@ -236,6 +250,13 @@ export class HorseDerbyController {
   }
 
   setOpen(flag) {
+    const chat = this.hall.network?.chat;
+    if (flag && !this.open && chat) {
+      this.chatWasOpen = !chat.panel.hidden;
+      chat.setOpen(false);
+    } else if (!flag && this.open && this.chatWasOpen) {
+      chat?.setOpen(true);
+    }
     this.open = Boolean(flag);
     if (this.root) this.root.hidden = !this.open;
     if (this.open) {
@@ -243,6 +264,7 @@ export class HorseDerbyController {
         this.setStatus('点击「独赢」猜第1名，或点「连赢」猜前2名组合（不限先后）');
       }
       this.renderHUD();
+      this.measureView();
     }
   }
 
@@ -328,7 +350,8 @@ export class HorseDerbyController {
 
     // 只要在大厅可见时，每帧丝滑驱动 3D 沙盘骏马与中央皇冠屏幕
     if (!this.hall.playing && this.hall.world?.derbyTable) {
-      this.hall.world.derbyTable.update(this.state, nowPerfMs / 1000);
+      const order = this.hall.world.derbyTable.update(this.state, nowPerfMs / 1000);
+      if (this.open && order) this.renderOrder(order);
     }
 
     if (this.open) {
@@ -363,9 +386,26 @@ export class HorseDerbyController {
     }
   }
 
+  renderOrder(order) {
+    const key = order.map(entry => entry.id).join(',');
+    if (this.orderKey === key) return;
+    this.orderKey = key;
+    order.forEach(({id}, i) => {
+      const horse = DERBY_HORSES[id - 1];
+      const node = this.rankNodes[i];
+      node.style.setProperty('--silk', horse.color);
+      node.children[0].textContent = String(i + 1).padStart(2, '0');
+      node.children[1].textContent = id + '号';
+      node.children[2].textContent = horse.name;
+    });
+  }
+
   renderHUD() {
     if (!this.root || !this.state) return;
     const s = this.state;
+    this.root.dataset.phase = s.phase;
+    this.orderEl.hidden = s.phase === 'betting';
+    document.getElementById('derby-order-title').textContent = s.phase === 'result' ? '冲线名次' : '即时排名';
     const isOnline = Boolean(this.hall.network?.cloud);
     if (this.soloFreeBtn) this.soloFreeBtn.hidden = isOnline;
 

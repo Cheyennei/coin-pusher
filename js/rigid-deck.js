@@ -17,6 +17,8 @@ export class RigidDeck {
     this.world.numSolverIterations = 5;
     this.world.numAdditionalFrictionIterations = 4;
     this.bodies = new Map();
+    this.restSamples = new WeakMap();
+    this.deckFront = cabinet.deckFront;
     const width = p.PUSHER_HALF_W, front = cabinet.deckFront;
     const depth = p.PUSHER_MAX_Y + p.R * 2;
     this.plateDepth = depth;
@@ -89,14 +91,41 @@ export class RigidDeck {
     let supported = false;
     this.world.contactPairsWith(token, other => {
       if (supported) return;
-      this.world.contactPair(token, other, manifold => {
-        if (Math.abs(manifold.normal().y) < .25) return;
+      this.world.contactPair(token, other, (manifold, flipped) => {
+        const upwardNormal = manifold.normal().y * (flipped ? 1 : -1);
+        if (upwardNormal < .25) return;
         for (let i=0; i<manifold.numSolverContacts(); i++) {
           if (manifold.solverContactDist(i) <= .002) supported = true;
         }
       });
     });
     return supported;
+  }
+
+  settleOnDeck(c, body, p, dt) {
+    // Leave the moving shelf and open edges entirely to the contact solver.
+    if (c.entryHeight || c.y < p.pusherY + p.R || c.y > this.deckFront - p.R ||
+        Math.abs(c.x) > p.fanHalfWidth(c.y) - p.R || c.z < -p.H) {
+      this.restSamples.delete(c);
+      return;
+    }
+    const sample = this.restSamples.get(c);
+    const q = c.q;
+    // Compare against the beginning of the quiet period so slow sliding
+    // accumulates displacement instead of looking stationary every tick.
+    if (!sample || Math.hypot(c.x-sample.x, c.y-sample.y, c.z-sample.z) > .85 ||
+        Math.abs(q.x*sample.q.x + q.y*sample.q.y + q.z*sample.q.z + q.w*sample.q.w) < .9975) {
+      this.restSamples.set(c, { x:c.x, y:c.y, z:c.z, q, time:0 });
+      return;
+    }
+    sample.time += dt;
+    if (sample.time < .6) return;
+    this.restSamples.delete(c);
+    if (!this.supported(body)) return;
+    body.sleep();
+    c.sleeping = true;
+    c.vx = c.vy = c.vz = 0;
+    c.angular = { x:0, y:0, z:0 };
   }
 
   step(dt, p) {
@@ -125,6 +154,8 @@ export class RigidDeck {
       c.vz = v.y*SCALE;
       c.q = b.rotation();
       c.angular = b.angvel();
+      if (!c.sleeping) this.settleOnDeck(c, b, p, dt);
+      else this.restSamples.delete(c);
       if (c.entryHeight) {
         if (!c.deckContact && (c.sleeping || c.vz > previousVz || Math.abs(c.vz) < 12) && this.supported(b)) {
           c.deckContact = true;

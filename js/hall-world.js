@@ -1,7 +1,9 @@
+import { batchDecorations } from './mesh-batching.js';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { SERVICE } from './service-layout.js';
 import { MACHINE_COUNT, machineX, HALL } from './config.js';
 import { makeHorseDerbyTable } from './derby-world.js';
+import { makeMonsterDropMachine } from './drop-world.js';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 
@@ -33,11 +35,13 @@ function lightStrip(parent, color, x, y, z, w, h, d) {
   return mesh;
 }
 
-function print(width,height,paint) {
+function print(width,height,paint,scale = 1) {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  paint(canvas.getContext('2d'),width,height);
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  paint(ctx,width,height);
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -327,7 +331,7 @@ function makeDepositKiosk(parent, x, z) {
     c.fillStyle='#336068';c.fillRect(0,0,w,h);
     c.fillStyle='#f4f0dd';c.font='bold 54px "Microsoft YaHei",sans-serif';c.fillText('自助存币机',22,59);
     c.font='bold 21px sans-serif';c.fillText('TOKEN COUNTER',422,49);
-  });
+  }, 2);
   panel(fixed,nameplate,0,602,-77,408,50);
 
   // A small, bounded sample of tokens travels from the lip to the separator.
@@ -374,7 +378,7 @@ function arcadeProp(parent,x,z,color,screen,title) {
     c.font='700 34px "Microsoft YaHei",sans-serif';
     c.textAlign='center';c.textBaseline='middle';c.fillStyle='#fff0c5';
     c.fillText(title,w/2,h/2+1);
-  });
+  }, 2);
   panel(cabinet,marquee,0,1320,174,446,72);
   for (const x of [-233,233]) lightStrip(cabinet,x<0?0x6ab9c5:0xe091ad,x,1009,152,7,301,6);
   box(cabinet,0x111920,0,702,300,408,45,9);
@@ -450,31 +454,7 @@ function hallSign() {
       c.quadraticCurveTo(x+4,108,x,135);c.quadraticCurveTo(x-4,108,x-31,103);
       c.quadraticCurveTo(x-4,101,x,72);c.stroke();
     }
-  });
-}
-
-// Reuse one draw call for repeated trim, lamps and plants of the same material.
-function batchDecorations(group) {
-  const byGeometry = new Map();
-  const candidates = group.children.filter(mesh => mesh.isMesh && !mesh.material.transparent);
-  for (const mesh of candidates) {
-    if (!byGeometry.has(mesh.geometry)) byGeometry.set(mesh.geometry, new Map());
-    const byMaterial = byGeometry.get(mesh.geometry);
-    if (!byMaterial.has(mesh.material)) byMaterial.set(mesh.material, []);
-    byMaterial.get(mesh.material).push(mesh);
-  }
-  for (const byMaterial of byGeometry.values()) {
-    for (const meshes of byMaterial.values()) {
-      if (meshes.length < 3) continue;
-      const batch = new T.InstancedMesh(meshes[0].geometry, meshes[0].material, meshes.length);
-      meshes.forEach((mesh, index) => {
-        mesh.updateMatrix();
-        batch.setMatrixAt(index, mesh.matrix);
-      });
-      group.remove(...meshes);
-      group.add(batch);
-    }
-  }
+  }, 2);
 }
 
 function glowMap() {
@@ -587,10 +567,11 @@ function buildHallLighting(room, machines, wall, ceiling, floorZ) {
     for (const offset of [-34,34]) box(decor,brass,x+offset,1480,wall+184,9,224,22);
     glow(room,glowTexture,0xefab64,x,1480,wall+112,750,1080,.23);
   }
-  const {counter,deposit,derby}=SERVICE;
+  const {counter,deposit,derby,drop}=SERVICE;
   glow(room,glowTexture,teal,deposit.x,8,deposit.z+194,1260,1120,.22,true);
   glow(room,glowTexture,0xeeb46d,counter.x,8,counter.z+197,1220,1150,.26,true);
   glow(room,glowTexture,0xf5c469,derby.x,8,derby.z,2280,1680,.26,true);
+  glow(room,glowTexture,0xff5ca8,drop.x-120,8,drop.z,1380,1380,.25,true);
   glow(room,glowTexture,0xbe6489,-2465,8,1720,2170,1730,.13,true);
   batchDecorations(decor);
 }
@@ -652,7 +633,7 @@ function makeServiceCounter(room, station) {
     c.fillStyle='#303f40';c.fillRect(0,0,w,h);c.fillStyle='#f0dab1';
     c.textAlign='center';c.font='bold 74px "Microsoft YaHei",sans-serif';c.fillText('会员服务台',w/2,89);
     c.font='21px sans-serif';c.fillText('M E M B E R   S E R V I C E S',w/2,132);
-  });
+  }, 2);
   slab(warmMetal,-148,296,170,265,85,8);
   panel(desk,fascia,-148,296,175,258,78);
 
@@ -686,7 +667,7 @@ function makeServiceCounter(room, station) {
   const label=print(384,80,(c,w,h)=>{
     c.fillStyle='#303b3c';c.fillRect(0,0,w,h);c.fillStyle='#f1dec0';c.textAlign='center';
     c.font='bold 39px "Microsoft YaHei",sans-serif';c.fillText('代币领取口',w/2,54);
-  });
+  }, 2);
   panel(desk,label,148,355,150,189,37);
   slab(graphite,148,305,94,99,27,13);
   slab(steel,148,320,105,115,6,33);
@@ -771,7 +752,7 @@ function buildEntrance(room) {
   const exit=print(320,80,(c,w,h)=>{
     c.fillStyle='#245648';c.fillRect(0,0,w,h);c.fillStyle='#e7f5d7';
     c.textAlign='center';c.font='bold 41px sans-serif';c.fillText('出口  EXIT',w/2,54);
-  });
+  }, 2);
   panel(fittings,exit,0,1310,frontWallZ-22,280,70).rotation.y=Math.PI;
   // Continue the skirting along the wall on each side of the doorway.
   for(const side of [-1,1]){
@@ -871,12 +852,14 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
 
   const seats=MACHINE_XS.map(x=>makeStool(room,x,stoolDepth));
   const avatar=makeAvatar(room);
-  const { deposit, counter, derby } = SERVICE;
+  const { deposit, counter, derby, drop: dropStation } = SERVICE;
   const kiosk=makeDepositKiosk(room,deposit.x,deposit.z);
   const serviceCounter=makeServiceCounter(room,counter);
   const derbyTable=makeHorseDerbyTable(room,obstacles,derby,compact);
+  const dropMachine=makeMonsterDropMachine(room,obstacles,dropStation,compact);
   buildLounge(room,obstacles);
   buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
   obstacles.push({x:deposit.x,z:deposit.z,w:560,d:340},{x:counter.x,z:counter.z,w:650,d:355});
-  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,entrance};
+  batchDecorations(room);
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,dropMachine,entrance};
 }

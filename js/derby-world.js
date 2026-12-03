@@ -5,6 +5,8 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { DERBY_HORSES, DERBY_SPECIAL_LABELS, sampleDerbyRace } from './horse-derby.js';
 
+import { batchDecorations } from './mesh-batching.js';
+
 const cube = new T.BoxGeometry(1, 1, 1);
 const cyl = new T.CylinderGeometry(1, 1, 1, 20);
 const sphere = new T.SphereGeometry(0.5, 14, 10);
@@ -65,11 +67,12 @@ function trackPoseAt(sRaw, radius) {
   return { x, z, headingX: Math.sin(ang), headingZ: -Math.cos(ang) };
 }
 
-function makeCanvasTex(w, h, drawFn) {
+function makeCanvasTex(w, h, drawFn, scale = 1) {
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w * scale;
+  canvas.height = h * scale;
   const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
   if (drawFn) drawFn(ctx, w, h);
   const tex = new T.CanvasTexture(canvas);
   tex.colorSpace = T.SRGBColorSpace;
@@ -120,13 +123,15 @@ function buildTurfTexture() {
     ctx.fill();
 
     // 6 条分道细虚线
-    ctx.strokeStyle = 'rgba(255, 244, 214, 0.24)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 244, 214, 0.63)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([9, 6]);
     for (let lane = 1; lane < 6; lane++) {
       const r = R_IN + ((R_OUT - R_IN) * lane) / 6;
       stadiumPath(r);
       ctx.stroke();
     }
+    ctx.setLineDash([]);
 
     // 中央内场修剪绿茵草地
     stadiumPath(R_IN);
@@ -143,6 +148,13 @@ function buildTurfTexture() {
     ctx.arc(w / 2, h / 2, 118 * sx, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+
+    ctx.fillStyle = '#e3e7b9';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 22px Georgia,serif';
+    for (const [x,word] of [[-340,'ROYAL'],[340,'DERBY']]) {
+      ctx.fillText(word,toX(x),toY(0)+7);
+    }
 
     // 内外白护栏底线
     for (const r of [R_IN, R_OUT]) {
@@ -168,7 +180,7 @@ function buildTurfTexture() {
     const gx = toX(startPose.x);
     ctx.fillStyle = 'rgba(255, 238, 170, 0.85)';
     ctx.fillRect(gx - 2, toY(-R_OUT), 4, (R_OUT - R_IN) * sz);
-  });
+  }, 2);
 }
 
 function makeNumberClothTex(num, saddleHex) {
@@ -184,7 +196,7 @@ function makeNumberClothTex(num, saddleHex) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(num), w / 2, h / 2 + 2);
-  });
+  }, 2);
 }
 
 /**
@@ -237,6 +249,11 @@ function createRaceHorseMesh(cfg) {
   // 彩鞍与两侧号码布
   addPart(bodyPivot, cube, saddleMat, 1, 8, 0, 16, 7, 16.2);
   const numTex = makeNumberClothTex(cfg.id, cfg.saddle);
+  const marker = new T.Sprite(new T.SpriteMaterial({ map: numTex, toneMapped:false, depthTest:false }));
+  marker.position.y = 66;
+  marker.scale.set(30,30,1);
+  marker.renderOrder = 6;
+  root.add(marker);
   const numMat = new T.MeshBasicMaterial({ map: numTex, toneMapped: false });
   for (const side of [-1, 1]) {
     const badge = new T.Mesh(new T.PlaneGeometry(12, 10), numMat);
@@ -299,7 +316,7 @@ function createRaceHorseMesh(cfg) {
   aura.position.y = 1.6;
   root.add(aura);
 
-  return { root, bodyPivot, neck, tail, jockey, legs, aura };
+  return { root, bodyPivot, neck, tail, jockey, legs, aura, marker };
 }
 
 /**
@@ -382,7 +399,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('★ FINISH 终点 ★', w / 2, h / 2 + 1);
-  });
+  }, 2);
   const bannerMat = new T.MeshBasicMaterial({ map: finishBannerTex, toneMapped: false });
   for (const dir of [-1, 1]) {
     const p = new T.Mesh(new T.PlaneGeometry(archSpan, 18), bannerMat);
@@ -483,7 +500,7 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('🐎 黄金皇家赛马机 · ROYAL DERBY', w / 2, h / 2 + 2);
-  });
+  }, 2);
   const signMesh = new T.Mesh(new T.PlaneGeometry(540, 78), new T.MeshBasicMaterial({ map: frontSignTex, toneMapped: false }));
   signMesh.position.set(0, 285, 464);
   group.add(signMesh);
@@ -493,6 +510,27 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   for (const h of horses) {
     h.root.position.y = TRACK_Y + 0.6;
     group.add(h.root);
+  }
+  batchDecorations(staticDecor);
+  batchDecorations(crown);
+  const viewerLayer = 2;
+  group.traverse(object => object.layers.enable(viewerLayer));
+  horses.forEach(h => h.marker.layers.set(viewerLayer));
+  const camera = new T.OrthographicCamera(-1,1,1,-1,1,6500);
+  camera.layers.set(viewerLayer);
+  let previousAspect = 0;
+  function frameCamera(aspect) {
+    if (aspect === previousAspect) return camera;
+    previousAspect = aspect;
+    const vertical = aspect < .86;
+    const height = vertical ? Math.max(1530, 1050/aspect) : Math.max(960, 1570/aspect);
+    camera.top = height/2; camera.bottom = -camera.top;
+    camera.right = height*aspect/2; camera.left = -camera.right;
+    const y = room.position.y + TRACK_Y;
+    camera.position.set(station.x + (vertical ? 880 : 0), y+2150, station.z + (vertical ? 0 : 950));
+    camera.lookAt(station.x,y,station.z);
+    camera.updateProjectionMatrix();
+    return camera;
   }
 
   // 碰撞障碍物（把沙盘与贴边圆凳圈入，四周走道依然宽达 1000+）
@@ -638,7 +676,8 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     }
 
     paintTowerScreen(state, liveRanks);
+    return liveRanks;
   }
 
-  return { group, update };
+  return { group, update, frameCamera, viewerLayer };
 }

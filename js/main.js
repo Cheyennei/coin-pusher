@@ -623,6 +623,9 @@ class CoinPusherGame {
       if (unitIndex === 'derby') {
         if (this.hall.playing && this.isSpectating) this.hall.standUp();
         if (!this.hall.playing) this.hall.openDerby(true);
+      } else if (unitIndex === 'drop') {
+        if (this.hall.playing && this.isSpectating) this.hall.standUp();
+        if (!this.hall.playing) this.hall.openDrop(true);
       } else if (this.cloudMode && Number.isInteger(unitIndex)) {
         this.hall.watchMachine(unitIndex);
       }

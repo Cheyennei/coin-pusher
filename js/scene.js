@@ -4,6 +4,8 @@ import { buildCabinet, decal } from './cabinet.js';
 import { paintLanes, paintShield } from './cabinet-art.js';
 import { canvasTexture, studioReflections } from './cabinet-textures.js';
 
+import { FrameBudget, clarityLimit } from './render-quality.js';
+
 function display(width, height, scale = 2) {
   const { ctx, texture } = canvasTexture(width * scale, height * scale);
   ctx.scale(scale, scale);
@@ -47,7 +49,13 @@ function getCoinVisual(thickness, compact) {
   milling.needsUpdate=true;
   const edge = new T.MeshStandardMaterial({ map:milling, metalness:.74, roughness:.32 });
   const face = new T.MeshStandardMaterial({ map: stamp, bumpMap: compact ? null : stamp, bumpScale: .28, metalness: compact ? .48 : .68, roughness: .32 });
-  sharedCoinVisual = { geometry, materials: [edge, face, face] };
+  const distantGeometry = new T.CylinderGeometry(BOARD_COIN_RADIUS, BOARD_COIN_RADIUS, thickness, 12);
+  for (const shape of [geometry, distantGeometry]) {
+    // Top and bottom share one material and contiguous indices.
+    shape.groups[1].count += shape.groups[2].count;
+    shape.groups.pop();
+  }
+  sharedCoinVisual = { geometry, distantGeometry, materials: [edge, face] };
   return sharedCoinVisual;
 }
 
@@ -57,7 +65,9 @@ class CoinMeshes {
     this.compact = compact;
     this.isStatic = isStatic;
     const shared = getCoinVisual(thickness, compact);
+    this.detail = shared;
     this.geometry = shared.geometry;
+    this.inHall = false;
     this.materials = shared.materials;
     this.pose = new T.Object3D();
     this.gold = new T.Color(0xe8cb96);
@@ -74,9 +84,16 @@ class CoinMeshes {
     this.mesh = new T.InstancedMesh(this.geometry, this.materials, capacity);
     this.mesh.instanceMatrix.setUsage(this.isStatic ? T.StaticDrawUsage : T.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = !this.compact && !this.isStatic;
+    this.mesh.castShadow = !this.inHall && !this.compact && !this.isStatic;
     this.mesh.receiveShadow = !this.compact;
     this.scene.add(this.mesh);
+  }
+
+  setHallMode(inHall) {
+    this.inHall = inHall;
+    this.geometry = inHall ? this.detail.distantGeometry : this.detail.geometry;
+    this.mesh.geometry = this.geometry;
+    this.mesh.castShadow = !inHall && !this.compact && !this.isStatic;
   }
 
   begin(count) {
@@ -95,8 +112,13 @@ class CoinMeshes {
 
   end() {
     this.mesh.count = this.count;
+    if (!this.count) return;
+    this.mesh.instanceMatrix.clearUpdateRanges();
+    this.mesh.instanceMatrix.addUpdateRange(0, this.count * 16);
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.instanceColor.clearUpdateRanges();
+    this.mesh.instanceColor.addUpdateRange(0, this.count * 3);
+    this.mesh.instanceColor.needsUpdate = true;
   }
 }
 
@@ -250,10 +272,11 @@ export class MachineView {
   constructor(canvas, game) {
     this.canvas = canvas;
     this.game = game;
-    this.compact = matchMedia('(pointer: coarse), (any-pointer: coarse)').matches ||
+    this.compact = matchMedia('(pointer: coarse)').matches ||
       /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     this.renderer = new T.WebGLRenderer({ canvas, antialias: !this.compact, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = !this.compact;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.scene = new T.Scene();
     this.scene.background = new T.Color(0x0c191c);
@@ -300,17 +323,39 @@ export class MachineView {
     this.resetCamera();
     this.bindCamera();
     this.lastDisplay = -Infinity;
-    this.resize = new ResizeObserver(() => {
-      const {clientWidth: w, clientHeight: h} = canvas;
-      if (!w || !h) return;
-      // 减负后释放手机端高清渲染倍率（最高 1.65× DPR / 150 万像素），放大细节清晰锐利不发糊
-      const pixelRatio = this.compact ? Math.min(1.65, Math.sqrt(1500000 / (w * h))) : 1.75;
-      this.renderer.setDrawingBufferSize(w, h, Math.min(window.devicePixelRatio || 1, pixelRatio));
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
-      this.setCamera();
-    });
+    this.frameBudget = new FrameBudget();
+    this.fpsLabels = document.querySelectorAll('[data-fps]');
+    const gl = this.renderer.getContext();
+    this.maxDimension = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+    this.resize = new ResizeObserver(() => this.resizeView());
     this.resize.observe(canvas);
+    document.addEventListener('visibilitychange', () => this.frameBudget.resetSample());
+  }
+
+  resizeView() {
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    if (!width || !height) return;
+    this.dpr = window.devicePixelRatio || 1;
+    this.frameBudget.resize(clarityLimit(width, height, this.dpr, this.compact, this.maxDimension));
+    this.renderer.setDrawingBufferSize(width, height, this.frameBudget.ratio);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.setCamera();
+  }
+
+  updateFrameBudget(now) {
+    if ((window.devicePixelRatio || 1) !== this.dpr) this.resizeView();
+    if (document.hidden) return;
+    const fps = this.frameBudget.sample(now);
+    if (fps === null) return;
+    const ratio = this.frameBudget.ratio;
+    if (this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(this.canvas.clientWidth, this.canvas.clientHeight, ratio);
+    }
+    const label = fps + ' FPS';
+    for (const node of this.fpsLabels) {
+      if (node.textContent !== label) node.textContent = label;
+    }
   }
 
   /** 三连机：当前入座的机台（相机、灯光、规则图牌点击都以它为准） */
@@ -327,9 +372,12 @@ export class MachineView {
 
   /** 游戏厅漫游时三台机器全部可见；入座游玩时只显示当前这一台，画面与单机时完全一致 */
   setHallMode(isHall) {
+    this.lastShadow = -Infinity;
     for (const lamp of this.bedLamps) lamp.visible = !isHall;
     for (const uv of this.unitViews) {
       uv.group.visible = isHall || uv === this.activeView;
+      uv.coins.setHallMode(isHall);
+      uv.staticCoins.setHallMode(isHall);
       // The close-up reflection bands are too thin to sample consistently in motion at lobby distance.
       uv.parts.reflection.visible = !isHall;
     }
@@ -501,8 +549,28 @@ export class MachineView {
 
   render() {
     const now = performance.now();
+    this.updateFrameBudget(now);
     const hall = this.game.hall;
     const inHall = !hall || !hall.playing;
+    const subStation = inHall && hall?.derby.open
+      ? [hall.derby.viewport, hall.world.derbyTable]
+      : inHall && hall?.dropGame?.open
+        ? [hall.dropGame.viewport, hall.world.dropMachine]
+        : null;
+    if (subStation && subStation[0]?.w > 0 && subStation[0].h > 0) {
+      const [{ x, top, w, h }, targetWorld] = subStation;
+      const renderer = this.renderer;
+      const canvas = renderer.domElement;
+      const y = canvas.clientHeight - top - h;
+      renderer.clear();
+      renderer.setViewport(x,y,w,h);
+      renderer.setScissor(x,y,w,h);
+      renderer.setScissorTest(true);
+      renderer.render(this.scene,targetWorld.frameCamera(w/h));
+      renderer.setScissorTest(false);
+      renderer.setViewport(0,0,canvas.clientWidth,canvas.clientHeight);
+      return;
+    }
     for (const uv of this.unitViews) {
       if (!inHall && uv !== this.activeView) continue;
       const displayInterval = inHall
@@ -511,6 +579,10 @@ export class MachineView {
       uv.render(now, displayInterval, this.compact && inHall ? 66 : 0);
     }
     for (const lamp of this.bedLamps) lamp.visible = !inHall && this.activeView.unit.machineAwake;
+    if (this.renderer.shadowMap.enabled && now - this.lastShadow >= (inHall ? 100 : 1000 / 30)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.lastShadow = now;
+    }
     this.renderer.render(this.scene, inHall ? hall.camera : this.camera);
   }
 }
