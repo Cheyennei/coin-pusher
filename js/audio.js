@@ -291,6 +291,11 @@ class ArcadeAudio {
     });
   }
 
+  /** 球擦边弹进 0币 吞球黑洞的低沉失落闷响 */
+  playMissThud() {
+    this.tone(175, 0.14, 'triangle', 0.11, 0, 82);
+  }
+
   playStackAdd(level) {
     const base = 523 * Math.pow(1.14, level);
     this.tone(base, 0.11, 'triangle', 0.11, 0, base * 1.15);

@@ -69,20 +69,22 @@ function buildWheelTopTexture() {
       ctx.strokeStyle = 'rgba(255, 248, 220, 0.65)';
       ctx.stroke();
 
-      // 绘制圆孔（深黑内洞 + 高亮彩色荧光胶圈）
+      // 绘制圆孔（按 holeScale 真实区分：金孔窄口厚胶圈，0币黑洞硕大贪婪！）
       const hx = cx + Math.sin(thetaMid) * DROP_GEOM.holeRadius * scale;
       const hy = cy + Math.cos(thetaMid) * DROP_GEOM.holeRadius * scale;
-      const hr = 37;
+      const hScale = sec.holeScale ?? 1.0;
+      const hr = Math.round(35 * hScale);
+      const rimThickness = sec.major ? 10 : (sec.type === 'miss' ? 5 : 7);
 
       ctx.beginPath();
-      ctx.arc(hx, hy, hr + 7, 0, Math.PI * 2);
+      ctx.arc(hx, hy, hr + rimThickness, 0, Math.PI * 2);
       ctx.fillStyle = sec.rim;
       ctx.fill();
 
-      const holeGrad = ctx.createRadialGradient(hx - 4, hy - 4, 4, hx, hy, hr);
-      holeGrad.addColorStop(0, '#02040a');
-      holeGrad.addColorStop(0.78, '#090d16');
-      holeGrad.addColorStop(1, '#1e293b');
+      const holeGrad = ctx.createRadialGradient(hx - 3, hy - 3, 3, hx, hy, hr);
+      holeGrad.addColorStop(0, '#000000');
+      holeGrad.addColorStop(0.82, '#05070e');
+      holeGrad.addColorStop(1, sec.type === 'miss' ? '#27272a' : '#1e293b');
       ctx.beginPath();
       ctx.arc(hx, hy, hr, 0, Math.PI * 2);
       ctx.fillStyle = holeGrad;
@@ -90,12 +92,12 @@ function buildWheelTopTexture() {
 
       // 扇区外沿奖项文字与内侧字母标识
       ctx.save();
-      ctx.translate(cx + Math.sin(thetaMid) * (R * 0.875), cy + Math.cos(thetaMid) * (R * 0.875));
+      ctx.translate(cx + Math.sin(thetaMid) * (R * 0.88), cy + Math.cos(thetaMid) * (R * 0.88));
       ctx.rotate(-thetaMid);
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.fillStyle = sec.type === 'miss' ? '#a1a1aa' : '#ffffff';
+      ctx.shadowColor = 'rgba(0,0,0,0.9)';
       ctx.shadowBlur = 4;
-      ctx.font = sec.major ? '900 21px "Microsoft YaHei", sans-serif' : '900 22px "Microsoft YaHei", sans-serif';
+      ctx.font = sec.major ? '900 21px "Microsoft YaHei", sans-serif' : '900 20px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(sec.label, 0, 0);
@@ -429,7 +431,7 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     ctx.shadowColor = '#f59e0b';
     ctx.shadowBlur = 14;
     ctx.font = '900 80px monospace';
-    ctx.fillText(String(jackpot ?? 250), w / 2, 118);
+    ctx.fillText(String(jackpot ?? 500), w / 2, 118);
     ctx.shadowBlur = 0;
 
     // 底部 D - R - O - P 四盏集字圆灯（集满送 12 球瀑布）
@@ -506,7 +508,7 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
       heldBall.position.y = DROP_GEOM.clawY;
     }
 
-    paintHeader(state?.jackpot ?? 250, state?.litLetters, state?.pendingFrenzy ?? 0);
+    paintHeader(state?.jackpot ?? 500, state?.litLetters, state?.pendingFrenzy ?? 0);
   }
 
   return { group, viewerLayer, frameCamera, update };

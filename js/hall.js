@@ -12,6 +12,8 @@ const directions = {
   KeyA: [-1,0], ArrowLeft: [-1,0], KeyD: [1,0], ArrowRight: [1,0],
 };
 const DEPOSIT_MS_PER_COIN = 27.5;
+const STANDING_EYE_HEIGHT = 1260;
+const SEATED_EYE_HEIGHT = 1050;
 
 export class ArcadeHall {
   constructor(game) {
@@ -29,7 +31,7 @@ export class ArcadeHall {
     this.player.position.set(-545,0,this.stoolDepth+980);
     this.camera = new T.PerspectiveCamera(75,1,10,14000);
     this.camera.rotation.order = 'YXZ';
-    this.pitch = .12;
+    this.pitch = 0;
     this.lookDrag = null;
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.player.visible = false;
@@ -229,7 +231,7 @@ export class ArcadeHall {
       this.player.position.set(this.seat.position.x,0,this.stoolDepth+240);
       this.unstickFromSeats();
       this.player.rotation.y = 0;
-      this.pitch = .12;
+      this.pitch = 0;
     }
     this.seatIndex = null;
     game.syncJamPanel();
@@ -418,8 +420,10 @@ export class ArcadeHall {
     }
     const seated = this.mode === 'sitting' ? T.MathUtils.smoothstep(this.sitTime, 0, .78) : 0;
     const bob = this.reducedMotion.matches ? 0 : 4 * this.stride * this.stride;
-    this.camera.position.set(x, this.floorY + 870 - 195 * seated + bob, z);
-    this.camera.rotation.set(this.pitch * (1 - seated), this.player.rotation.y, 0, 'YXZ');
+    const eyeHeight = T.MathUtils.lerp(STANDING_EYE_HEIGHT, SEATED_EYE_HEIGHT, seated);
+    const pitch = T.MathUtils.lerp(this.pitch, .26, seated);
+    this.camera.position.set(x, this.floorY + eyeHeight + bob, z);
+    this.camera.rotation.set(pitch, this.player.rotation.y, 0, 'YXZ');
   }
 
   // ==================== 存币机：从随身倒币 → 旋转数币 → 存入账户 ====================

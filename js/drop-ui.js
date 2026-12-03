@@ -24,7 +24,7 @@ export class MonsterDropController {
 
     this.state = {
       epochMs: Date.now(),
-      jackpot: 250,
+      jackpot: 500,
       litLetters: [false, false, false, false],
       pendingFrenzy: 0,
       balls: [],
@@ -182,21 +182,28 @@ export class MonsterDropController {
     if (typeof res.jackpot === 'number') this.state.jackpot = res.jackpot;
     if (Array.isArray(res.litLetters)) this.state.litLetters = res.litLetters;
 
-    const msg = res.frenzyTriggered > 0
-      ? `🌋 ${res.title}！立得 +${res.coinsWon} 币，顶部球仓倾泻 ${res.frenzyTriggered} 颗黄金球！`
-      : res.freeAdded > 0
-        ? `⭐ ${res.title}！立得 +${res.coinsWon} 币，并获赠 ${res.freeAdded} 颗免费球！`
-        : `🎉 ${res.title}！赢得 +${res.coinsWon} 枚随身代币！`;
+    let msg;
+    if (res.frenzyTriggered > 0) {
+      msg = `🌋 ${res.title}！立得 +${res.coinsWon} 币，顶部倾泻 ${res.frenzyTriggered} 颗黄金球！`;
+    } else if (res.freeAdded > 0) {
+      msg = `⭐ ${res.title}！获赠 ${res.freeAdded} 颗免费搏奖球！`;
+    } else if (res.coinsWon <= 0) {
+      msg = `💀 ${res.title}！差一点点锁死靶心，再搏一发！`;
+    } else {
+      msg = `🎉 ${res.title}！赢得 +${res.coinsWon} 枚随身代币！`;
+    }
 
     if (this.open) this.setStatus(msg);
     if (res.kind === 'jackpot' || res.frenzyTriggered > 0) {
       this.hall.game?.showToast(msg);
       audio.playMonsterSiren();
-    } else if (res.coinsWon >= 20 || res.freeAdded > 0) {
+    } else if (res.coinsWon >= 35 || res.freeAdded > 0) {
       if (this.open) audio.playWin();
       else this.hall.game?.showToast(msg);
+    } else if (res.coinsWon > 0) {
+      if (this.open) audio.playCoinCollected();
     } else if (this.open) {
-      audio.playCoinCollected();
+      audio.playMissThud();
     }
     if (this.open) this.renderHUD();
   }
@@ -207,7 +214,7 @@ export class MonsterDropController {
     if (this.open) {
       this.measureView?.();
       requestAnimationFrame(() => this.measureView?.());
-      this.setStatus('🎯 盯住圆盘底部金色瞄准圈，在大奖孔转到提前约 2 格时拍下按钮或按空格键！');
+      this.setStatus('🔥 高风险高回报：金孔极窄、两侧皆是0币黑洞！锁死中心一击爆 500~5000+ 币！');
       this.renderHUD();
     }
   }
@@ -318,7 +325,7 @@ export class MonsterDropController {
     const isOnline = Boolean(this.hall.network?.cloud);
     if (this.soloFreeBtn) this.soloFreeBtn.hidden = isOnline;
 
-    if (this.jackpotEl) this.jackpotEl.textContent = this.state.jackpot ?? 250;
+    if (this.jackpotEl) this.jackpotEl.textContent = this.state.jackpot ?? 500;
     for (let i = 0; i < 4; i++) {
       this.letterPills[i]?.classList.toggle('lit', Boolean(this.state.litLetters?.[i]));
     }
@@ -339,7 +346,7 @@ export class MonsterDropController {
         this._lastWinKey = rKey;
         this.recentEl.innerHTML = wins.length
           ? wins.slice(0, 3).map((w) => `<span class="drop-win-pill">${w.title}${w.coins ? ` +${w.coins}` : ''}</span>`).join('')
-          : '<span class="drop-win-empty">集齐 D·R·O·P 送 12 球瀑布</span>';
+          : '<span class="drop-win-empty">高倍险滩 · 集齐4灯爆15球瀑布</span>';
       }
     }
   }

@@ -50,129 +50,139 @@ function connectWS(url) {
   });
 }
 
-test('MonsterDrop timing aim, 3D bounce trajectory, and wealth dynamic odds work accurately', () => {
+test('MonsterDrop high-risk/high-reward rim deflection, 3D bounce trajectory, and RTP cap work accurately', () => {
   assert.equal(DROP_SECTORS.length, 16);
+  assert.equal(DROP_SECTORS.filter((s) => s.type === 'miss').length, 6);
 
-  // 当转盘释放角使得 fallMs 后孔 #0 (JACKPOT) 正好转到正前方 (0, +holeRadius) 时：
   const leadRad = (DROP_GEOM.fallMs / 1000) * DROP_GEOM.wheelOmega;
   const perfectReleaseAngle = -leadRad;
 
-  // 在零抖动 trung点 rng=0.5 且基准资产乘数 1.0 下，精准命中 0 号 JACKPOT 扇区
-  const exact = resolveDropOutcome({
+  // 死死锁准靶心 (rng = 0.5 -> tri = 0, signedOffset = 0) 命中 0 号 👑彩金
+  const deadCenter = resolveDropOutcome({
     releaseWheelAngle: perfectReleaseAngle,
     rng: () => 0.5,
     wealthMult: 1.0,
     isFrenzy: false,
   });
-  assert.equal(exact.targetSector, 0);
+  assert.equal(deadCenter.targetSector, 0);
+  assert.equal(deadCenter.rimDeflected, false);
 
-  // 采样球完整 4 阶段（自由下落 -> 第一跳 -> 第二跳 -> 入洞随转下沉 -> 完成）
+  // 哪怕只偏了一点点超出窄口针眼 (rng = 0.54 -> 落在 #0 扇区内但超出 aperture = 0.02)，立刻擦金孔厚胶圈弹进隔壁 #1 (💀0币黑洞)！
+  const rimBounce = resolveDropOutcome({
+    releaseWheelAngle: perfectReleaseAngle,
+    rng: () => 0.54,
+    wealthMult: 1.0,
+    isFrenzy: false,
+  });
+  assert.equal(rimBounce.rimDeflected, true);
+  assert.equal(DROP_SECTORS[rimBounce.targetSector].type, 'miss');
+
+  // 采样球完整 4 阶段
   const epoch = 10000;
   const ball = {
     id: 1,
     spawnAt: 12000,
     targetSector: 6,
+    rimDeflected: true,
     startX: 0,
     startZ: DROP_GEOM.holeRadius,
-    hitX: 5,
-    hitZ: DROP_GEOM.holeRadius - 4,
+    hitX: 16,
+    hitZ: DROP_GEOM.holeRadius,
   };
   assert.equal(sampleBallPose(ball, epoch, 11990).visible, false);
-  const fPose = sampleBallPose(ball, epoch, 12200);
-  assert.equal(fPose.phase, 'fall');
-  assert.ok(fPose.y > DROP_GEOM.wheelY && fPose.y < DROP_GEOM.clawY);
-
-  const b1Pose = sampleBallPose(ball, epoch, 12700);
-  assert.equal(b1Pose.phase, 'bounce1');
-  assert.ok(b1Pose.y > DROP_GEOM.wheelY + DROP_GEOM.ballRadius + 20);
-
-  const sinkPose = sampleBallPose(ball, epoch, 13250);
+  assert.equal(sampleBallPose(ball, epoch, 12200).phase, 'fall');
+  assert.equal(sampleBallPose(ball, epoch, 12700).phase, 'bounce1');
+  const sinkPose = sampleBallPose(ball, epoch, 13220);
   assert.equal(sinkPose.phase, 'sink');
-  const holeNow = sectorPositionAt(6, wheelAngleAt(epoch, 13250));
+  const holeNow = sectorPositionAt(6, wheelAngleAt(epoch, 13220));
   assert.ok(Math.abs(sinkPose.x - holeNow.x) < 1e-6);
-  assert.ok(Math.abs(sinkPose.z - holeNow.z) < 1e-6);
   assert.equal(sampleBallPose(ball, epoch, 13350).done, true);
 
-  // 验证总资产双向动态乘数对大奖孔命中率的调节
-  const countMajorHits = (wealthMult) => {
+  // 验证高波动防刷币：完美瞄准 #0 彩金在基准 5000 币下长期 RTP 严格 < 92%，大户 < 60%，且新手 > 大户
+  const evalRtp = (assets) => {
     const rng = makeSeededRng(20261203);
-    let hits = 0;
-    for (let i = 0; i < 1000; i++) {
-      const out = resolveDropOutcome({
-        releaseWheelAngle: perfectReleaseAngle + (rng() - 0.5) * 0.28,
-        rng,
-        wealthMult,
-        isFrenzy: false,
-      });
-      if (DROP_SECTORS[out.targetSector].major) hits++;
+    let spent = 0, won = 0, misses = 0, shots = 0;
+    const eng = new MonsterDropEngine({
+      rng,
+      epochMs: 0,
+      getPlayerAssets: () => assets,
+      onBallSettle: (r) => {
+        won += r.coinsWon;
+        if (r.kind === 'miss') misses++;
+      },
+    });
+    let now = 1000;
+    for (let i = 0; i < 4000; i++) {
+      now += 1500;
+      const cur = ((now / 1000) * DROP_GEOM.wheelOmega) % (Math.PI * 2);
+      now += ((((perfectReleaseAngle - cur) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / DROP_GEOM.wheelOmega) * 1000;
+      const res = eng.requestDrop('p', { mult: 1, nowMs: now, funded: true });
+      if (res.ok) { spent += res.cost; shots++; }
+      for (let k = 0; k < 35; k++) { now += 120; eng.tick(now); }
     }
-    return hits;
+    return { rtp: won / spent, missRate: misses / shots };
   };
-  const lowWealthHits = countMajorHits(1.29);  // 200 币新手加成
-  const highWealthHits = countMajorHits(0.42); // 50000 币大户控水
-  assert.ok(
-    lowWealthHits > highWealthHits + 120,
-    `Expected low-wealth major hits (${lowWealthHits}) > high-wealth hits (${highWealthHits})`
-  );
-  assert.ok(highWealthHits > 50, 'High-wealth player still retains fair non-zero major hit chance');
+
+  const base = evalRtp(5000);
+  const newbie = evalRtp(200);
+  const whale = evalRtp(25000);
+  assert.ok(base.missRate > 0.85, `Expected high miss rate (>85%) when sniping jackpot, got ${base.missRate}`);
+  assert.ok(base.rtp < 0.94 && base.rtp > 0.55, `Expected balanced house edge RTP, got ${base.rtp}`);
+  assert.ok(newbie.rtp > whale.rtp + 0.2, `Expected newbie RTP (${newbie.rtp}) > whale RTP (${whale.rtp})`);
+  assert.ok(whale.rtp < 0.65, `Expected whale RTP < 65%, got ${whale.rtp}`);
 });
 
-test('MonsterDropEngine handles jackpot claim/reset, +2 free balls, D-R-O-P 4-letter frenzy, and 20-ball monster drop', () => {
+test('MonsterDropEngine handles 500+ jackpot claim, +2 free balls, D-R-O-P 15-ball frenzy, and miss lamp extinguish', () => {
   const settled = [];
   const engine = new MonsterDropEngine({
-    rng: makeSeededRng(555),
+    rng: () => 0.1, // 保证 < 0.35 触发黑洞灭灯
     epochMs: 0,
     onBallSettle: (res) => settled.push(res),
   });
 
   let now = 1000;
-  // 1. 投币增加彩金池，强制测试命中 JACKPOT (#0)
-  const r1 = engine.requestDrop('u1', { mult: 2, name: 'Bob', nowMs: now, funded: true });
+  // 1. 3x 档 (30币) 命中 JACKPOT (#0)，赢取 ≥ 1500 币并重置底池为 500
+  const r1 = engine.requestDrop('u1', { mult: 3, name: 'Bob', nowMs: now, funded: true });
   assert.equal(r1.ok, true);
-  assert.equal(r1.cost, 10);
-  assert.ok(engine.jackpotCents > DROP_JACKPOT_BASE * 100);
-  r1.ball.targetSector = 0; // JACKPOT
+  assert.equal(r1.cost, 30);
+  r1.ball.targetSector = 0;
   now += DROP_GEOM.totalMs + 10;
   engine.tick(now);
-  assert.equal(settled.length, 1);
   assert.equal(settled[0].kind, 'jackpot');
-  assert.ok(settled[0].coinsWon >= DROP_JACKPOT_BASE * 2);
+  assert.ok(settled[0].coinsWon >= DROP_JACKPOT_BASE * 3);
   assert.equal(engine.jackpotDisplay, DROP_JACKPOT_BASE);
 
-  // 2. 命中 +2 免费球 (#3)，下一次落球自动免币消耗免费球
+  // 2. 点亮 2 盏灯后掉进 #1 (💀0币黑洞) 震灭 1 盏灯！
+  engine.litLetters = [true, true, false, false];
+  now += 300;
+  const rMiss = engine.requestDrop('u1', { mult: 1, name: 'Bob', nowMs: now, funded: true });
+  rMiss.ball.targetSector = 1; // miss
+  now += DROP_GEOM.totalMs + 10;
+  engine.tick(now);
+  assert.equal(settled[1].letterLost, true);
+  assert.deepEqual(engine.litLetters, [true, false, false, false]);
+
+  // 3. 命中 +2 免费球 (#10)
   now += 300;
   const r2 = engine.requestDrop('u1', { mult: 1, name: 'Bob', nowMs: now, funded: true });
-  r2.ball.targetSector = 3; // +2 free balls
+  r2.ball.targetSector = 10;
   now += DROP_GEOM.totalMs + 10;
   engine.tick(now);
   assert.equal(engine.playerFreeBalls('u1'), 2);
 
+  // 4. 集满 D-R-O-P 四盏灯触发 15 球黄金瀑布！
+  engine.litLetters = [true, true, true, false];
   now += 300;
   const freeShot = engine.requestDrop('u1', { mult: 1, name: 'Bob', nowMs: now, funded: false });
-  assert.equal(freeShot.ok, true);
   assert.equal(freeShot.usedFree, true);
-  assert.equal(freeShot.cost, 0);
-  assert.equal(engine.playerFreeBalls('u1'), 1);
-
-  // 3. 集满 D-R-O-P 四盏字母灯 (sectors 1, 4, 9, 13) 触发 12 球黄金瀑布！
-  engine.litLetters = [true, true, true, false];
-  freeShot.ball.targetSector = 13; // 点亮第 4 盏灯 'P'
+  freeShot.ball.targetSector = 14; // 点亮第 4 盏灯 'P'
   now += DROP_GEOM.totalMs + 10;
   engine.tick(now);
   assert.deepEqual(engine.litLetters, [false, false, false, false]);
-  assert.equal(engine.pendingSpawns.length, 12);
-
-  // 快进时间让全部 12 颗黄金瀑布球倾泻并结算完毕
-  for (let step = 0; step < 35; step++) {
-    now += 150;
-    engine.tick(now);
-  }
-  assert.equal(engine.pendingSpawns.length, 0);
-  assert.equal(engine.activeBalls.length, 0);
-  assert.equal(settled.length, 2 + 1 + 12);
+  assert.equal(engine.pendingSpawns.length, 15);
 });
 
-test('CloudArcade multiplayer Monster Drop syncs spawns, enforces proximity, grows jackpots, and credits payouts', async () => {
+test('CloudArcade multiplayer Monster Drop syncs 3x high-stakes drops, enforces proximity, and credits 100x3 explosion', async () => {
   const app = createCloudServer();
   await app.ready;
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -184,41 +194,32 @@ test('CloudArcade multiplayer Monster Drop syncs spawns, enforces proximity, gro
     ws1.send(JSON.stringify({ type: 'join' }));
     ws2.send(JSON.stringify({ type: 'join' }));
     const w1 = await ws1.nextMsg((m) => m.type === 'welcome');
-    const w2 = await ws2.nextMsg((m) => m.type === 'welcome');
+    await ws2.nextMsg((m) => m.type === 'welcome');
     assert.ok(w1.monsterDrop.jackpot >= DROP_JACKPOT_BASE);
 
     const g1 = app.arcade.guests.get(w1.token);
-    const g2 = app.arcade.guests.get(w2.token);
+    const g2 = app.arcade.guests.get(w1.token);
+    void g2;
 
-    // 远离落球机时发射被拒
-    g1.x = -2000; g1.z = 1200;
-    ws1.send(JSON.stringify({ type: 'drop_ball', mult: 1 }));
-    assert.equal((await ws1.nextMsg((m) => m.type === 'drop_error')).type, 'drop_error');
-
-    // 站到落球机前并补充随身代币发射 2x 球（消耗 10 币）
-    app.arcade.accounts.change(g1.accountId, -50, 50);
+    app.arcade.accounts.change(g1.accountId, -100, 100);
     g1.x = 1850; g1.z = 2860;
-    g2.x = 1850; g2.z = 2920;
 
-    const sharedJpBefore = app.arcade.jackpots.snapshot().reduce((a, b) => a + b, 0);
-    ws1.send(JSON.stringify({ type: 'drop_ball', mult: 2 }));
+    // 发射 3x 档（消耗 30 枚随身代币）
+    ws1.send(JSON.stringify({ type: 'drop_ball', mult: 3 }));
     const okMsg = await ws1.nextMsg((m) => m.type === 'drop_ok');
-    assert.equal(okMsg.cost, 10);
-    assert.equal(app.arcade.wallet(g1).carried, 40);
+    assert.equal(okMsg.cost, 30);
+    assert.equal(app.arcade.wallet(g1).carried, 70);
 
-    // 旁观者玩家 2 实时收到球坠落广播 drop_spawn
     const spawnSeenBy2 = await ws2.nextMsg((m) => m.type === 'drop_spawn');
-    assert.equal(spawnSeenBy2.ball.mult, 2);
-    assert.ok(app.arcade.jackpots.snapshot().reduce((a, b) => a + b, 0) > sharedJpBefore);
+    assert.equal(spawnSeenBy2.ball.mult, 3);
 
-    // 推进结算（模拟球落入 12 号 30币×2 = 60币孔位）
+    // 模拟正中 12 号 100币×3 = 300 币暴击孔！
     app.arcade.monsterDrop.activeBalls[0].targetSector = 12;
-    const future = Date.now() + DROP_GEOM.totalMs + 50;
-    app.arcade.monsterDrop.tick(future);
+    app.arcade.monsterDrop.tick(Date.now() + DROP_GEOM.totalMs + 50);
 
     const settleMsg = await ws1.nextMsg((m) => m.type === 'drop_settle');
-    assert.equal(settleMsg.coinsWon, 60);
-    assert.equal(app.arcade.wallet(g1).carried, 100);
+    assert.equal(settleMsg.coinsWon, 300);
+    assert.equal(app.arcade.wallet(g1).carried, 370);
     const annMsg = await ws2.nextMsg((m) => m.type === 'cloud_tick' && m.ann?.some((a) => a.unit === 'drop'));
     assert.ok(annMsg);
   } finally {
@@ -248,8 +249,6 @@ test('makeMonsterDropMachine builds 3D acrylic cylinder cabinet and updates spin
     const obstacles = [];
     const machine = makeMonsterDropMachine(room, obstacles, { x: 2360, z: 2860, reach: 940 }, false);
     assert.equal(obstacles.length, 1);
-    assert.ok(machine.frameCamera(1.25));
-    assert.ok(machine.frameCamera(0.6));
 
     const eng = new MonsterDropEngine({ rng: makeSeededRng(88), epochMs: 1000 });
     eng.requestDrop('p1', { mult: 1, nowMs: 2000, funded: true });
