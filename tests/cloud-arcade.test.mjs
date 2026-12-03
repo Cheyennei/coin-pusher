@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, LOGIN_IDLE_MS } from '../server/accounts.mjs';
 import { PlayLedger } from '../server/play-ledger.mjs';
-import { SERVICE } from '../js/service-layout.js';
+import { PUSHER_LAYOUT, SERVICE } from '../js/service-layout.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
 import { createAdminServer } from '../server/admin.mjs';
 
@@ -140,20 +140,21 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     const g1 = app.arcade.guests.get(w1.token);
     ws1.send(JSON.stringify({ type: 'withdraw', amount: 50 }));
     assert.equal((await ws1.nextMsg(m => m.type === 'service_error')).type, 'service_error');
-    g1.x = SERVICE.counter.x;
-    g1.z = SERVICE.counter.z + 300;
+    g1.x = SERVICE.counter.x - 460;
+    g1.z = SERVICE.counter.z;
     ws1.send(JSON.stringify({ type: 'withdraw', amount: 201 }));
     await ws1.nextMsg(m => m.type === 'service_error');
     ws1.send(JSON.stringify({ type: 'withdraw', amount: 50 }));
     assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
       { balance: 150, carried: 50 });
     await ws1.nextMsg(m => m.type === 'withdrawn');
-    g1.x = -1000; g1.z = 900;
+    g1.x = -1000; g1.z = PUSHER_LAYOUT.seatZ + 190;
     ws1.send(JSON.stringify({ type: 'sit', seat: 0 }));
     const seat1 = await ws1.nextMsg((m) => !m._bin && m.type === 'seat');
     assert.equal(seat1.seat, 0);
 
-    // 游客 2 未坐 1 号机，越权投币应被拦截
+    // 游客 2 正在围观隔壁，仍须收到 1 号机的实时硬币，且不能替别人操作。
+    ws2.send(JSON.stringify({ type: 'watch', unit: 1 }));
     ws2.send(JSON.stringify({ type: 'cmd', unit: 0, action: 'drop' }));
     await new Promise((r) => setTimeout(r, 140));
     assert.equal(app.arcade.unitCache[0].totalInserted, 0, 'spectator must not operate occupied machine');
@@ -201,8 +202,8 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     assert.equal(stood.seat, null);
     ws1.send(JSON.stringify({ type: 'deposit_carried' }));
     await ws1.nextMsg(m => m.type === 'service_error');
-    g1.x = SERVICE.deposit.x;
-    g1.z = SERVICE.deposit.z + 300;
+    g1.x = SERVICE.deposit.x - 460;
+    g1.z = SERVICE.deposit.z;
     ws1.send(JSON.stringify({ type: 'deposit_carried' }));
     assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
       { balance: 202, carried: 0 });
@@ -331,7 +332,7 @@ test('tray coins can be replayed with no carried coins, and take priority during
     const machine = app.arcade.unitCache[0];
     assert.equal(machine.trayCount, 2);
     guest.x = -1000;
-    guest.z = 900;
+    guest.z = PUSHER_LAYOUT.seatZ + 190;
     send({ type: 'sit', seat: 0 });
     assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, 0);
 
@@ -374,7 +375,7 @@ test('three workers claim a common jackpot, reset only the winner, and persist i
       const welcome = await ws.nextMsg(m => m.type === 'welcome');
       const g = app.arcade.guests.get(welcome.token);
       g.x = x;
-      g.z = 900;
+      g.z = PUSHER_LAYOUT.seatZ + 190;
       send(ws, { type: 'sit', seat });
       assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, seat);
       return g;
@@ -617,7 +618,7 @@ test('admin API reports totalAssets (balance + carried + seated tray) and dynami
     const welcome = await ws.nextMsg(m => m.type === 'welcome');
     const guest = app.arcade.guests.get(welcome.token);
     guest.x = -1000;
-    guest.z = 900;
+    guest.z = PUSHER_LAYOUT.seatZ + 190;
     ws.send(JSON.stringify({ type: 'sit', seat: 0 }));
     assert.equal((await ws.nextMsg(m => m.type === 'seat')).seat, 0);
 

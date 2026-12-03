@@ -1,19 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { trackArcadeActivity } from './machine-analysis.mjs';
+import { passwordCredential, passwordMatches, sha256, strongPassword, validCredential } from './auth-security.mjs';
 
 export const INITIAL_COINS = 200;
 export const LOGIN_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 const USERNAME = /^[a-z0-9_-]{3,32}$/;
-const deriveKey = promisify(scrypt);
+export const LOGIN_MAX_MS = LOGIN_IDLE_MS * 2;
+const MAX_SESSIONS = 8;
+const dummyCredential = { scheme:'scrypt-v2', salt:'0'.repeat(32), digest:'0'.repeat(64) };
 
 export class AccountAdminError extends Error {}
-
-function passwordCredential(password) {
-  const salt = randomBytes(16).toString('hex');
-  return { salt, digest: scryptSync(password, salt, 32).toString('hex') };
-}
 
 function sessionKey(token) {
   const match = typeof token === 'string' && /^([a-z0-9_-]{3,32})\.([A-Za-z0-9_-]{43})$/.exec(token);
@@ -54,32 +52,41 @@ export class Accounts {
     return this.records.has(id) ? id : null;
   }
 
-  register(name, verifier) {
-    if (!USERNAME.test(name) || !/^[a-f0-9]{64}$/.test(verifier)) {
+  register(name, seed) {
+    const legacy = typeof seed === 'string' && /^[a-f0-9]{64}$/.test(seed);
+    if (!USERNAME.test(name) || (!legacy && !validCredential(seed))) {
       throw new Error('Invalid account seed');
     }
     const id = 'login:' + name;
     if (!this.records.has(id)) {
-      this.write(id, { balance: INITIAL_COINS, carried: 0, verifier });
+      const credential = legacy ? passwordCredential(seed,'sha256-scrypt-v2') : seed;
+      this.write(id, { balance: INITIAL_COINS, carried: 0, credential });
     }
   }
 
   async authenticate(name, code) {
-    if (typeof name !== 'string' || typeof code !== 'string' || code.length > 96) return null;
+    if (typeof name !== 'string' || name.length > 64 || typeof code !== 'string' || code.length > 96) return null;
     const id = 'login:' + name.trim().toLowerCase();
     const account = this.state(id);
-    if (!account || account.status === 'disabled' || account.status === 'deleted') return null;
-    const { credential, verifier } = account;
-    if (!credential && !verifier) return null;
-    const expected = Buffer.from(credential?.digest ?? verifier, 'hex');
-    if (!credential) return timingSafeEqual(expected, createHash('sha256').update(code.trim()).digest()) ? id : null;
-    if (this.passwordChecks >= 4) return null;
+    const enabled = account && account.status !== 'disabled' && account.status !== 'deleted';
+    const credential = enabled ? account.credential : null;
+    const verifier = enabled ? account.verifier : null;
+    if (this.passwordChecks >= 2) return null;
     this.passwordChecks++;
     try {
-      const actual = await deriveKey(code.trim(), credential.salt, 32);
+      const password = code.trim();
+      const matches = await passwordMatches(password,credential ?? dummyCredential);
       const current = this.state(id);
-      return current.credential === credential && current.status !== 'disabled' && current.status !== 'deleted' &&
-        timingSafeEqual(expected, actual) ? id : null;
+      if (!enabled || current.status === 'disabled' || current.status === 'deleted') return null;
+      if (current.credential !== credential || current.verifier !== verifier) return null;
+      const legacyMatch = !credential && /^[a-f0-9]{64}$/.test(verifier ?? '') &&
+        timingSafeEqual(Buffer.from(verifier,'hex'),Buffer.from(sha256(password),'hex'));
+      if (!matches && !legacyMatch) return null;
+      if (!credential?.scheme) {
+        const { verifier: unused, ...rest } = current;
+        this.write(id, { ...rest, credential:passwordCredential(password) });
+      }
+      return id;
     } finally {
       this.passwordChecks--;
     }
@@ -90,8 +97,9 @@ export class Accounts {
     const { digest } = sessionKey(token);
     const account = this.state(id);
     const sessions = Object.fromEntries(Object.entries(account.sessions ?? {})
-      .filter(([, expires]) => expires > now));
-    sessions[digest] = now + LOGIN_IDLE_MS;
+      .filter(([, session]) => session.idleUntil > now && session.hardUntil > now)
+      .sort((a,b) => b[1].idleUntil - a[1].idleUntil).slice(0, MAX_SESSIONS - 1));
+    sessions[digest] = { idleUntil:now + LOGIN_IDLE_MS, hardUntil:now + LOGIN_MAX_MS };
     this.write(id, { ...account, sessions });
     return token;
   }
@@ -101,8 +109,10 @@ export class Accounts {
     if (!key) return null;
     const { id, digest } = key;
     const account = this.state(id);
-    if (!(account?.sessions?.[digest] > now) || account.status === 'disabled' || account.status === 'deleted') return null;
-    const sessions = { ...account.sessions, [digest]: now + LOGIN_IDLE_MS };
+    const session = account?.sessions?.[digest];
+    if (!(session?.idleUntil > now && session.hardUntil > now) ||
+        account.status === 'disabled' || account.status === 'deleted') return null;
+    const sessions = { ...account.sessions, [digest]: { ...session, idleUntil:Math.min(now + LOGIN_IDLE_MS,session.hardUntil) } };
     this.write(id, { ...account, sessions });
     return id;
   }
@@ -150,7 +160,7 @@ export class Accounts {
       case 'create':
       case 'password': {
         const password = typeof input.password === 'string' ? input.password.trim() : '';
-        if (password.length < 8 || password.length > 96) throw new AccountAdminError('新密码须为 8–96 个字符。');
+        if (!strongPassword(password,name)) throw new AccountAdminError('新密码须为 12–96 个字符，避免使用账号名、常见词和重复字符。');
         next.credential = passwordCredential(password);
         delete next.verifier;
         if (action === 'create' && typeof input.label === 'string') {
@@ -208,12 +218,13 @@ export class Accounts {
     return next;
   }
 
-  change(id, balance = 0, carried = 0) {
+  change(id, balance = 0, carried = 0, activity) {
     const previous = this.state(id);
-    return this.write(id, {
+    const next = {
       ...previous,
       balance: previous.balance + balance,
       carried: previous.carried + carried,
-    });
+    };
+    return this.write(id, activity ? trackArcadeActivity(next,activity) : next);
   }
 }

@@ -166,6 +166,7 @@ export class HallNetwork {
         }
         if (msg.derby) h.derby?.receiveServerState(msg.derby);
         if (msg.monsterDrop) h.dropGame?.receiveWelcomeState(msg.monsterDrop);
+        if (msg.pinball) h.pinballGame?.receiveWelcomeState(msg.pinball);
         this.chat.connect(msg);
         this.snapshot(msg.players);
         if (msg.self.seat !== null) h.sit(msg.self.seat);
@@ -226,6 +227,16 @@ export class HallNetwork {
         }
       } else if (msg.type === 'drop_error') {
         h.dropGame?.receiveError(msg.text);
+      } else if (msg.type === 'pinball_armed') {
+        h.pinballGame?.receiveArmedRound(msg.round);
+      } else if (msg.type === 'pinball_launched') {
+        h.pinballGame?.receiveLaunch(msg.launch);
+      } else if (msg.type === 'pinball_result') {
+        h.pinballGame?.onRoundResult(msg);
+      } else if (msg.type === 'pinball_error') {
+        h.pinballGame?.receiveError(msg.text);
+      } else if (msg.type.startsWith('lottery_')) {
+        h.lottery?.receive(msg);
       } else if (msg.type === 'correct') {
         h.player.position.set(msg.x, 0, msg.z);
         this.lastPose = null;

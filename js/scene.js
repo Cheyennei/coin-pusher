@@ -1,5 +1,5 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { BOARD_COIN_RADIUS, CABINET, LAYOUT as L } from './config.js';
+import { BOARD_COIN_RADIUS, CABINET, HALL, LAYOUT as L } from './config.js';
 import { buildCabinet, decal } from './cabinet.js';
 import { paintLanes, paintShield } from './cabinet-art.js';
 import { canvasTexture, studioReflections } from './cabinet-textures.js';
@@ -129,7 +129,7 @@ class UnitView {
   constructor(scene, unit, compact, index = 0) {
     this.unit = unit;
     this.group = new T.Group();
-    this.group.position.x = unit.x;
+    this.group.position.set(unit.x, 0, HALL.machineZ);
     scene.add(this.group);
     // 手机与桌面统一采用 2× 高清动态屏贴图（配合脏检查与帧率节流，放大依然清晰锐利）
     const scale = 2;
@@ -279,8 +279,8 @@ export class MachineView {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.scene = new T.Scene();
-    this.scene.background = new T.Color(0x0c191c);
-    this.scene.fog = new T.Fog(0x0c191c, 2600, 6800);
+    this.scene.background = new T.Color(0x1b1826);
+    this.scene.fog = new T.Fog(0x1b1826, 5100, 10900);
     if (!this.compact) {
       this.environment = studioReflections(this.renderer);
       this.scene.environment = this.environment.texture;
@@ -288,12 +288,12 @@ export class MachineView {
     }
     this.scene.add(new T.HemisphereLight(0xfff8e6, this.compact ? 0x90ab96 : 0x7a9680, this.compact ? 2.15 : 1.5));
     const key = new T.DirectionalLight(0xfff0da, this.compact ? 2.65 : 2.45);
-    key.position.set(-460, 1180, 740);
-    key.target.position.set(0, 120, 200);
+    key.position.set(-460, 1280, HALL.machineZ + 900);
+    key.target.position.set(0, 120, HALL.machineZ + 200);
     key.castShadow = !this.compact;
-    Object.assign(key.shadow.camera, { left: -740, right: 740, top: 1220, bottom: -1180, near: 10, far: 3600 });
+    Object.assign(key.shadow.camera, { left: -2100, right: 2100, top: 1500, bottom: -1400, near: 10, far: 4600 });
     key.shadow.camera.updateProjectionMatrix();
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(2048, 2048);
     key.shadow.bias = -.0004;
     key.shadow.normalBias = .7;
     this.scene.add(key, key.target);
@@ -312,16 +312,8 @@ export class MachineView {
 
     this.unitViews = game.units.map((unit, idx) => new UnitView(this.scene, unit, this.compact, idx));
     this.activeView = this.unitViews[Math.floor(this.unitViews.length / 2)];
-    this.unitX = this.activeView.unit.x;
-    this.camera = new T.PerspectiveCamera(34, 1, 5, 14000);
-    this.baseTarget = new T.Vector3(this.unitX, 272, 185);
-    this.target = new T.Vector3(this.unitX, 272, 185);
-    this.lastFitDist = 1400;
-    this.overview = false;
-    this.key = key;
     this.setHallMode(true);
-    this.resetCamera();
-    this.bindCamera();
+    this.bindMachinePointers();
     this.lastDisplay = -Infinity;
     this.frameBudget = new FrameBudget();
     this.fpsLabels = document.querySelectorAll('[data-fps]');
@@ -338,9 +330,7 @@ export class MachineView {
     this.dpr = window.devicePixelRatio || 1;
     this.frameBudget.resize(clarityLimit(width, height, this.dpr, this.compact, this.maxDimension));
     this.renderer.setDrawingBufferSize(width, height, this.frameBudget.ratio);
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
-    this.setCamera();
+    this.game.hall?.updateCamera();
   }
 
   updateFrameBudget(now) {
@@ -358,165 +348,89 @@ export class MachineView {
     }
   }
 
-  /** 三连机：当前入座的机台（相机、灯光、规则图牌点击都以它为准） */
+  /** Cabinet parts for the currently played or spectated machine. */
   get parts() { return this.activeView.parts; }
 
   setActiveUnit(index) {
+    this.cancelGesture();
     this.activeView = this.unitViews[index];
-    this.unitX = this.activeView.unit.x;
     this.activeView.lastDisplay = -Infinity;
     this.activeView.lastRender = -Infinity;
-    this.bedLamps[0].position.set(this.unitX-150,235,45);
-    this.bedLamps[1].position.set(this.unitX+175,205,310);
+    const x = this.activeView.unit.x;
+    this.bedLamps[0].position.set(x-150,235,HALL.machineZ+45);
+    this.bedLamps[1].position.set(x+175,205,HALL.machineZ+310);
+    this.setHallMode(!this.game.hall?.playing);
   }
 
-  /** 游戏厅漫游时三台机器全部可见；入座游玩时只显示当前这一台，画面与单机时完全一致 */
+  /** All cabinets share the hall, with near-field detail reserved for the viewed machine. */
   setHallMode(isHall) {
     this.lastShadow = -Infinity;
     for (const lamp of this.bedLamps) lamp.visible = !isHall;
     for (const uv of this.unitViews) {
-      uv.group.visible = isHall || uv === this.activeView;
-      uv.coins.setHallMode(isHall);
-      uv.staticCoins.setHallMode(isHall);
-      // The close-up reflection bands are too thin to sample consistently in motion at lobby distance.
-      uv.parts.reflection.visible = !isHall;
+      const detailed = !isHall && uv === this.activeView;
+      uv.group.visible = true;
+      uv.coins.setHallMode(!detailed);
+      uv.staticCoins.setHallMode(!detailed);
+      uv.parts.reflection.visible = detailed;
     }
-    const background = isHall ? 0x1b1826 : 0x0c191c;
-    this.scene.background.setHex(background);
-    this.scene.fog.color.setHex(background);
-    this.scene.fog.near = isHall ? 5100 : 2600;
-    this.scene.fog.far = isHall ? 10900 : 6800;
-    if (this.compact) return;
-    const key = this.key;
-    if (isHall) {
-      key.position.set(-460, 1280, 900);
-      key.target.position.set(0, 120, 200);
-      Object.assign(key.shadow.camera, { left: -2100, right: 2100, top: 1500, bottom: -1400, near: 10, far: 4600 });
-      key.shadow.mapSize.set(2048, 2048);
-    } else {
-      key.position.set(this.unitX - 460, 1180, 740);
-      key.target.position.set(this.unitX, 120, 200);
-      Object.assign(key.shadow.camera, { left: -740, right: 740, top: 1220, bottom: -1180, near: 10, far: 3600 });
-      key.shadow.mapSize.set(1024, 1024);
-    }
-    key.target.updateMatrixWorld();
-    key.shadow.camera.updateProjectionMatrix();
-    if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
   }
 
-  resetCamera() {
-    this.yaw = this.overview ? -.095 : -.045;
-    this.pitch = this.overview ? .145 : .25;
-    this.zoom = this.overview ? .99 : 1.03;
-    const baseY = this.overview ? 96 : 272;
-    const baseZ = this.overview ? 215 : 185;
-    this.baseTarget.set(this.unitX, baseY, baseZ);
-    this.target.set(this.unitX, baseY, baseZ);
-    this.setCamera();
-  }
-
-  setCamera() {
-    const cp = Math.cos(this.pitch);
-    const forward = new T.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
-    const right = new T.Vector3(forward.z, 0, -forward.x).normalize();
-    const up = new T.Vector3().crossVectors(forward, right);
-    const tan = Math.tan(T.MathUtils.degToRad(this.camera.fov / 2));
-    let fit = 0;
-    // 用固定基准点 baseTarget 计算视距，使上下拖动平移 target.y 时缩放距离恒定稳定、绝不裁切任何区域！
-    const bodyWidth = CABINET.halfWidth + 10;
-    const ledgeFront = CABINET.trayFront + 72;
-    const bounds = this.overview ? [
-      [355, CABINET.boardTop + 410, 30],
-      [bodyWidth, CABINET.boardTop + 84, 92],
-      [bodyWidth, -50, ledgeFront],
-      [bodyWidth, -228, ledgeFront],
-      [bodyWidth, CABINET.pedestalBottom - 16, CABINET.glassFoot],
-    ] : [
-      [bodyWidth, CABINET.boardTop + 85, 92],
-      [bodyWidth, 4, CABINET.glassFoot],
-      [bodyWidth, -230, ledgeFront],
-    ];
-    for (const [w, h, z] of bounds) {
-      for (const sign of [-1, 1]) {
-        const point = new T.Vector3(w * sign + this.unitX, h, z).sub(this.baseTarget);
-        const half = Math.max(Math.abs(point.dot(up)), Math.abs(point.dot(right)) / this.camera.aspect);
-        fit = Math.max(fit, point.dot(forward) + half / tan);
-      }
-    }
-    this.lastFitDist = fit * 1.04 / this.zoom;
-    this.camera.position.copy(this.target).addScaledVector(forward, this.lastFitDist);
-    this.camera.lookAt(this.target);
-  }
-
-  bindCamera() {
+  bindMachinePointers() {
     const ray = new T.Raycaster(), pointer = new T.Vector2();
     const dialog = document.getElementById('plate-dialog');
     const plateAt = event => {
+      const hall = this.game.hall;
       const rect = this.canvas.getBoundingClientRect();
+      if (!hall || !rect.width || !rect.height) return null;
+      hall.updateCamera();
+      hall.camera.updateMatrixWorld();
+      this.activeView.group.updateWorldMatrix(true,true);
       pointer.set(2*(event.clientX-rect.left)/rect.width-1, 1-2*(event.clientY-rect.top)/rect.height);
-      ray.setFromCamera(pointer,this.camera);
+      ray.setFromCamera(pointer,hall.camera);
       return ray.intersectObjects(this.parts.rulePlates,false)[0]?.object;
     };
     const pointers = new Map();
-    let tap = false, span = 0;
+    let tap = false;
     this.cancelGesture = () => {
-      for (const id of pointers.keys()) {
-        if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
-      }
+      const ids = [...pointers.keys()];
       pointers.clear();
       this.canvas.style.cursor = '';
       tap = false;
-    };
-    const distance = () => {
-      const [a,b] = pointers.values();
-      return Math.hypot(a.x-b.x, a.y-b.y);
-    };
-    const zoomBy = ratio => {
-      this.zoom = T.MathUtils.clamp(this.zoom * ratio, .48, 2.5);
-      this.setCamera();
+      for (const id of ids) {
+        if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+      }
     };
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.game.hall?.playing || e.button !== 0) return;
+      if (!this.game.hall?.playing || e.button !== 0 || document.querySelector('dialog[open]')) return;
       this.canvas.setPointerCapture(e.pointerId);
+      this.canvas.focus({preventScroll:true});
       pointers.set(e.pointerId, {x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY});
-      tap = pointers.size === 1;
-      if (pointers.size === 2) span = distance();
+      tap = pointers.size === 1 && e.isPrimary;
     });
     this.canvas.addEventListener('pointermove', e => {
       if (!this.game.hall?.playing) return;
+      if (document.querySelector('dialog[open]')) {
+        this.cancelGesture();
+        return;
+      }
       const p = pointers.get(e.pointerId);
       if (!p) {
         this.canvas.style.cursor = e.pointerType === 'mouse' && plateAt(e) ? 'zoom-in' : '';
         return;
       }
-      const dx = e.clientX-p.x, dy = e.clientY-p.y;
+      const dx = p.x-e.clientX, dy = p.y-e.clientY;
       p.x=e.clientX; p.y=e.clientY;
       if (Math.hypot(p.x-p.startX,p.y-p.startY) > 5) tap=false;
-      if (pointers.size === 2) {
-        const next=distance();
-        if (span > 1 && next > 1) zoomBy(next/span);
-        span=next;
-      } else if (!tap && pointers.size === 1) {
-        this.yaw = T.MathUtils.clamp(this.yaw - dx*.006, -1.17, 1.17);
-        if (e.shiftKey) {
-          this.pitch = T.MathUtils.clamp(this.pitch + dy*.004, .05, .88);
-        } else {
-          // 纵向拖动直接上下平移视野高度，放大时可自由查看从顶冠、雨刷到推盘、深硬币槽的任意位置！
-          const panSpeed = this.lastFitDist * 0.00115;
-          this.target.y = T.MathUtils.clamp(
-            this.target.y + dy * panSpeed,
-            CABINET.pedestalBottom + 70,
-            CABINET.boardTop + 340
-          );
-        }
-        this.setCamera();
-      }
+      if (!tap && pointers.size === 1) this.game.hall.look(dx,dy,e.pointerType);
     });
     this.canvas.addEventListener('pointerup', e => {
       if (!pointers.has(e.pointerId)) return;
-      const drop = tap && pointers.size === 1;
+      const p = pointers.get(e.pointerId);
+      const drop = this.game.hall?.playing && !document.querySelector('dialog[open]') &&
+        tap && pointers.size === 1 && Math.hypot(e.clientX-p.startX,e.clientY-p.startY) <= 5;
       pointers.delete(e.pointerId);
       tap=false;
+      if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
       if (!drop) return;
       const hit = plateAt(e);
       if (hit) {
@@ -533,30 +447,29 @@ export class MachineView {
     const cancel = e => { pointers.delete(e.pointerId); tap=false; };
     this.canvas.addEventListener('pointercancel', cancel);
     this.canvas.addEventListener('lostpointercapture', cancel);
-    this.canvas.addEventListener('wheel', e => {
-      if (!this.game.hall?.playing) return;
-      e.preventDefault();
-      zoomBy(Math.exp(-e.deltaY*.001));
-    }, { passive:false });
-    const overviewButton = document.getElementById('btn-overview');
-    overviewButton.addEventListener('click', () => {
-      this.overview = !this.overview;
-      overviewButton.textContent = this.overview ? '回到游玩' : '查看整机';
-      this.resetCamera();
+    window.addEventListener('blur', () => this.cancelGesture());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.cancelGesture();
     });
-    document.getElementById('btn-camera').addEventListener('click', () => this.resetCamera());
+    document.getElementById('btn-camera').addEventListener('click', () => {
+      this.cancelGesture();
+      this.game.hall?.resetMachineLook();
+    });
   }
 
   render() {
     const now = performance.now();
     this.updateFrameBudget(now);
     const hall = this.game.hall;
-    const inHall = !hall || !hall.playing;
+    if (!hall) return;
+    const inHall = !hall.playing;
     const subStation = inHall && hall?.derby.open
       ? [hall.derby.viewport, hall.world.derbyTable]
       : inHall && hall?.dropGame?.open
         ? [hall.dropGame.viewport, hall.world.dropMachine]
-        : null;
+        : inHall && hall?.pinballGame?.open
+          ? [hall.pinballGame.viewport, hall.world.pinballMachine]
+          : null;
     if (subStation && subStation[0]?.w > 0 && subStation[0].h > 0) {
       const [{ x, top, w, h }, targetWorld] = subStation;
       const renderer = this.renderer;
@@ -572,17 +485,17 @@ export class MachineView {
       return;
     }
     for (const uv of this.unitViews) {
-      if (!inHall && uv !== this.activeView) continue;
-      const displayInterval = inHall
-        ? (this.compact ? 400 : (uv !== this.activeView ? 200 : 1000 / 30))
-        : (this.compact ? 1000 / 20 : 1000 / 30);
-      uv.render(now, displayInterval, this.compact && inHall ? 66 : 0);
+      const detailed = !inHall && uv === this.activeView;
+      const displayInterval = detailed
+        ? (this.compact ? 1000 / 20 : 1000 / 30)
+        : (this.compact ? 400 : 200);
+      uv.render(now, displayInterval, this.compact && !detailed ? 66 : 0);
     }
     for (const lamp of this.bedLamps) lamp.visible = !inHall && this.activeView.unit.machineAwake;
     if (this.renderer.shadowMap.enabled && now - this.lastShadow >= (inHall ? 100 : 1000 / 30)) {
       this.renderer.shadowMap.needsUpdate = true;
       this.lastShadow = now;
     }
-    this.renderer.render(this.scene, inHall ? hall.camera : this.camera);
+    this.renderer.render(this.scene,hall.camera);
   }
 }

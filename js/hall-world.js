@@ -1,9 +1,11 @@
 import { batchDecorations } from './mesh-batching.js';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { SERVICE } from './service-layout.js';
-import { MACHINE_COUNT, machineX, HALL } from './config.js';
+import { SERVICE, SCRATCH_TABLES } from './service-layout.js';
+import { CABINET, MACHINE_COUNT, machineX, HALL } from './config.js';
 import { makeHorseDerbyTable } from './derby-world.js';
 import { makeMonsterDropMachine } from './drop-world.js';
+import { makePinballMachine } from './pinball-world.js';
+import { makeLotteryMachine } from './lottery-world.js';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 
@@ -219,10 +221,12 @@ function makeStool(parent,x,z) {
   return stool;
 }
 
-/** A sheet-metal token counter: the waist-height bowl feeds a covered counting head. */
-function makeDepositKiosk(parent, x, z) {
+/** The bowl, counting head and token animation share the cabinet transform. */
+function makeDepositKiosk(parent, station) {
   const group = new T.Group();
-  group.position.set(x, 0, z);
+  group.position.set(station.x, 0, station.z);
+  group.rotation.y = station.yaw;
+  group.scale.y = station.heightScale;
   parent.add(group);
   const fixed = new T.Group();
   group.add(fixed);
@@ -477,42 +481,57 @@ function glow(parent, map, color, x, y, z, width, height, opacity, onFloor = fal
   parent.add(mesh);
 }
 
-function planter(room,x,z) {
-  const pot=0x58464a, leafColors=[0x284f47,0x38685a,0x64836c];
-  cylinder(room,pot,x,104,z,182,208,182);
-  cylinder(room,0xa67f61,x,200,z,191,13,191);
-  cylinder(room,0x282928,x,207,z,170,8,170);
-  for (let i=0;i<9;i++) {
-    const angle=i*Math.PI*2/9, radius=41+(i%3)*12;
-    const leaf=ellipsoid(room,leafColors[i%3],x+Math.cos(angle)*radius,269+i%3*39,
-      z+Math.sin(angle)*radius,54,164+i%3*36,25);
-    leaf.rotation.set(0,-angle,(i%3+2)*.18,'YXZ');
+function buildScratchCafe(room, obstacles) {
+  const brass=0xae825b, frame=0x282d30, upholstery=0x774359;
+  const scratchMat=print(640,360,(c,w,h)=>{
+    c.fillStyle='#285449';c.fillRect(0,0,w,h);
+    c.strokeStyle='#d5b57c';c.lineWidth=5;c.strokeRect(8,8,w-16,h-16);
+    c.fillStyle='#f5e4bc';c.textAlign='center';c.font='bold 55px "Microsoft YaHei",sans-serif';
+    c.fillText('刮奖区',w/2,83);
+    c.strokeStyle='#acc4b1';c.lineWidth=3;c.setLineDash([12,9]);
+    c.strokeRect(146,119,348,195);
+    c.setLineDash([]);c.font='22px sans-serif';c.fillText('SCRATCH HERE',w/2,345);
+  },2);
+  for (const station of SCRATCH_TABLES) {
+    const table=new T.Group();
+    table.position.set(station.x,0,station.z);
+    room.add(table);
+    cylinder(table,frame,0,22,0,220,38,220);
+    cylinder(table,brass,0,41,0,208,9,208);
+    cylinder(table,frame,0,375,0,38,665,38);
+    cylinder(table,brass,0,719,0,269,20,269);
+    cylinder(table,brass,0,738,0,320,24,320);
+    cylinder(table,0xddd0bb,0,752,0,314,20,314);
+    const mat=panel(table,scratchMat,0,763,0,430,242);
+    mat.rotation.x=-Math.PI/2;
+    // The chairs face one another across the table, leaving both aisle ends open.
+    for (const side of [-1,1]) {
+      const chair=new T.Group();
+      chair.position.x=side*430;
+      chair.rotation.y=-side*Math.PI/2;
+      table.add(chair);
+      for (const x of [-83,83]) for (const z of [-81,81]) {
+        box(chair,frame,x,213,z,18,414,18);
+        box(chair,brass,x,11,z,22,16,22);
+      }
+      box(chair,frame,0,423,0,218,28,214);
+      box(chair,upholstery,0,448,0,225,30,218);
+      for (const x of [-91,91]) box(chair,frame,x,585,-92,18,312,20);
+      box(chair,upholstery,0,628,-99,218,209,33);
+      obstacles.push({x:station.x+side*430,z:station.z,w:232,d:225});
+    }
+    obstacles.push({x:station.x,z:station.z,w:640,d:640});
+    batchDecorations(table);
   }
-}
-
-function buildLounge(room, obstacles) {
-  const x=-2620,z=1590;
-  const sofa=0x774359, base=0x28202b, bronze=0xae825b;
-  box(room,base,x,46,z,950,75,355);
-  box(room,sofa,x,330,z-143,960,345,127);
-  box(room,base,x,135,z,1000,112,394);
-  for (const offset of [-282,0,282]) {
-    box(room,0x935a6d,x+offset,218,z+14,269,104,352);
-    box(room,sofa,x+offset,362,z-77,268,266,48);
-  }
-  for (const side of [-1,1]) {
-    box(room,sofa,x+side*472,240,z,97,175,390);
-    box(room,bronze,x+side*418,40,z+135,20,80,22);
-  }
-  const tx=x+365,tz=z+725;
-  cylinder(room,base,tx,28,tz,375,42,260);
-  cylinder(room,bronze,tx,111,tz,57,165,57);
-  const top=cylinder(room,0x3c4048,tx,215,tz,470,38,330);
-  top.material=new T.MeshStandardMaterial({color:0x47434c,metalness:.28,roughness:.4});
-  cylinder(room,0xddd0bb,tx+95,245,tz,46,19,46);
-  cylinder(room,0x94734a,tx+95,271,tz,31,36,31);
-  planter(room,x-490,z+434);
-  obstacles.push({x,z,w:1050,d:430},{x:tx,z:tz,w:470,d:330},{x:x-490,z:z+434,w:190,d:190});
+  // A wall-mounted sign identifies the café from the lottery cabinet and central aisle.
+  const sign=print(768,192,(c,w,h)=>{
+    c.fillStyle='#253e39';c.fillRect(0,0,w,h);
+    c.strokeStyle='#be9b68';c.lineWidth=5;c.strokeRect(9,9,w-18,h-18);
+    c.fillStyle='#f4dfb4';c.textAlign='center';c.font='bold 76px "Microsoft YaHei",sans-serif';
+    c.fillText('彩票刮奖 · 咖啡区',w/2,121);
+  },2);
+  const centerZ=(SCRATCH_TABLES[0].z+SCRATCH_TABLES[SCRATCH_TABLES.length-1].z)/2;
+  panel(room,sign,-HALL.halfWidth+117,1440,centerZ,720,180).rotation.y=Math.PI/2;
 }
 
 function buildHallLighting(room, machines, wall, ceiling, floorZ) {
@@ -560,18 +579,19 @@ function buildHallLighting(room, machines, wall, ceiling, floorZ) {
     }
   }
   // Wall sconces frame the cabinets and illuminate the timber panels.
-  for (const x of [-2880,-1850,1850,2880]) {
+  for (const x of [-3220,-1850,1850,3220]) {
     box(decor,dark,x,1480,wall+125,104,358,35);
     box(decor,brass,x,1480,wall+151,70,274,38);
     lightStrip(decor,glass,x,1480,wall+175,42,208,13);
     for (const offset of [-34,34]) box(decor,brass,x+offset,1480,wall+184,9,224,22);
     glow(room,glowTexture,0xefab64,x,1480,wall+112,750,1080,.23);
   }
-  const {counter,deposit,derby,drop}=SERVICE;
-  glow(room,glowTexture,teal,deposit.x,8,deposit.z+194,1260,1120,.22,true);
-  glow(room,glowTexture,0xeeb46d,counter.x,8,counter.z+197,1220,1150,.26,true);
+  const {counter,deposit,derby,drop,pinball}=SERVICE;
+  glow(room,glowTexture,teal,deposit.x+deposit.frontX*194,8,deposit.z+deposit.frontZ*194,1120,1260,.22,true);
+  glow(room,glowTexture,0xeeb46d,counter.x+counter.frontX*197,8,counter.z+counter.frontZ*197,1150,1220,.26,true);
   glow(room,glowTexture,0xf5c469,derby.x,8,derby.z,2280,1680,.26,true);
   glow(room,glowTexture,0xff5ca8,drop.x-120,8,drop.z,1380,1380,.25,true);
+  glow(room,glowTexture,0xfbbf24,pinball.x-140,8,pinball.z-220,1320,1380,.24,true);
   glow(room,glowTexture,0xbe6489,-2465,8,1720,2170,1730,.13,true);
   batchDecorations(decor);
 }
@@ -587,6 +607,8 @@ function floorLight() {
 function makeServiceCounter(room, station) {
   const desk = new T.Group();
   desk.position.set(station.x, 0, station.z);
+  desk.rotation.y = station.yaw;
+  desk.scale.y = station.heightScale;
   room.add(desk);
   const walnut=0x674432, darkWood=0x382c29, brass=0xb69a6a, charcoal=0x292f31;
   const metal = (color, metalness, roughness) => new T.MeshStandardMaterial({color,metalness,roughness});
@@ -816,13 +838,16 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
     pool.rotation.x=-Math.PI/2;
     for(const side of [-1,1]){
       const bx=x+side*450;
-      box(room,walnut,bx,930,machineZ-345,66,1860,72);
-      lightStrip(room,i===1?0xffd9a1:0x8ba8dc,bx,1050,machineZ-305,13,1400,12);
+      box(room,walnut,bx,930,backWallZ+155,66,1860,72);
+      lightStrip(room,i===1?0xffd9a1:0x8ba8dc,bx,1050,backWallZ+195,13,1400,12);
     }
   }
 
-  const obstacles=MACHINE_XS.map(x=>({x,z:machineZ,w:840,d:900}));
-  const propZ=backWallZ+585;
+  // Include the moving plate at its rear limit and the front control-panel bumpers.
+  const machineBack=-106, machineFront=CABINET.trayFront+76;
+  const obstacles=MACHINE_XS.map(x=>({x,z:machineZ+(machineBack+machineFront)/2,
+    w:(CABINET.halfWidth+11)*2,d:machineFront-machineBack}));
+  const propZ=backWallZ+326;
   const screens=[0,1].map(i=>print(160,120,c=>{
     c.fillStyle=i?'#15162e':'#112a36'; c.fillRect(0,0,160,120);
     for(let j=0;j<46;j++){c.fillStyle=j%3?'#47677a':'#c3d7ad';c.fillRect((j*37)%160,(j*71)%120,2,2);}
@@ -833,7 +858,7 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   }));
   for(const [i,x] of [-halfWidth+620,halfWidth-620].entries()){
     arcadeProp(room,x,propZ,i%2?0x3f897f:0x823b66,screens[i],['星海舰队','天际巡航'][i]);
-    obstacles.push({x,z:propZ+115,w:548,d:560});
+    obstacles.push({x,z:propZ+42.25,w:548,d:524.5});
   }
 
   const fixtureZ=machineZ+280;
@@ -852,14 +877,22 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
 
   const seats=MACHINE_XS.map(x=>makeStool(room,x,stoolDepth));
   const avatar=makeAvatar(room);
-  const { deposit, counter, derby, drop: dropStation } = SERVICE;
-  const kiosk=makeDepositKiosk(room,deposit.x,deposit.z);
+  const { deposit, counter, derby, drop: dropStation, pinball: pinballStation } = SERVICE;
+  const kiosk=makeDepositKiosk(room,deposit);
   const serviceCounter=makeServiceCounter(room,counter);
   const derbyTable=makeHorseDerbyTable(room,obstacles,derby,compact);
   const dropMachine=makeMonsterDropMachine(room,obstacles,dropStation,compact);
-  buildLounge(room,obstacles);
+  const pinballMachine=makePinballMachine(room,obstacles,pinballStation,compact);
+  const lotteryMachine=makeLotteryMachine(room,obstacles,SERVICE.lottery);
+  buildScratchCafe(room,obstacles);
   buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
-  obstacles.push({x:deposit.x,z:deposit.z,w:560,d:340},{x:counter.x,z:counter.z,w:650,d:355});
+  for (const station of [deposit,counter]) {
+    const sin=Math.sin(station.yaw), cos=Math.cos(station.yaw);
+    const centerZ=(station.back+station.face)/2;
+    obstacles.push({x:station.x+sin*centerZ,z:station.z+cos*centerZ,
+      w:Math.abs(cos)*station.width+Math.abs(sin)*station.depth,
+      d:Math.abs(sin)*station.width+Math.abs(cos)*station.depth});
+  }
   batchDecorations(room);
-  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,dropMachine,entrance};
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,dropMachine,pinballMachine,lotteryMachine,entrance};
 }

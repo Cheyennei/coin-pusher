@@ -48,7 +48,7 @@ test('mixed bursts drain without passing through neighbouring coins or the movin
   }
 });
 
-test('fast rewards clear real pins at seated and background update rates', t => {
+test('slower rewards keep the calibrated cadence and clear real pins', t => {
   let seed = 42;
   t.mock.method(Math, 'random', () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -81,7 +81,9 @@ test('fast rewards clear real pins at seated and background update rates', t => 
       }
     }
     assert.equal(landed.size, award);
-    assert.ok(issueTime > 0 && issueTime <= award / 7.2, 'sustain the fast payout');
+    const expectedIssueTime = (award - 1) * .07 / (.72 * .9 * .85);
+    assert.ok(issueTime >= expectedIssueTime - 1 / hz && issueTime <= expectedIssueTime + .25,
+      `issue time: ${issueTime}s at ${hz}Hz`);
     assert.equal(board.remainingRewardCoins(), 0);
   }
 });
@@ -371,7 +373,29 @@ test('the deck receives board momentum and plays impact on support contact', () 
   assert.equal(impacts,1);
   assert.equal(coin.entryHeight,0);
   assert.ok(Number.isFinite(coin.q.w));
-  const start=p.pusherY;
-  for (let i=0;i<222;i++) p.update(1/60);
-  assert.ok(Math.abs(p.pusherY-start)<.001);
+});
+
+test('the plate travels ten percent farther at twenty percent higher linear speed', () => {
+  const p = new PusherPhysics({}, 0);
+  p.coins = [];
+  p.pusherY = 139.5;
+  p.pusherPhase = 0;
+  p.resumeStroke();
+  p.update(0);
+  assert.ok(Math.abs(p.pusherY - 139.5) < 1e-8);
+
+  p.pusherPhase = -Math.PI / 2;
+  p.update(0);
+  const back = p.pusherY;
+  const forwardDuration = 3.7 / 2 * 1.1 / 1.2;
+  for (let i = 0; i < 120; i++) p.update(forwardDuration / 120);
+  const travel = p.pusherY - back;
+  assert.ok(Math.abs(travel / 71 - 1.1) < 1e-8);
+  assert.ok(Math.abs((travel / forwardDuration) / (71 / (3.7 / 2)) - 1.2) < 1e-8);
+
+  p.pusherY = 175;
+  p.pusherPhase = 2;
+  p.resumeStroke();
+  p.update(1 / 60);
+  assert.ok(p.pusherY < 175 && p.pusherY > 174, 'restored plate retracts smoothly');
 });

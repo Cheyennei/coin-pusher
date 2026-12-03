@@ -22,7 +22,11 @@ if (typeof location === 'undefined') await prepareDeckPhysics();
 const BOARD_SCALE = 30;
 export const OUT_WARNING_SECONDS = 1.5;
 // 出币间隔沿用连续奖励的校准档位，单道轨道同时承接玩家投币。
-const PAYOUT_INTERVAL = 0.07 / (0.72 * 0.9);
+const PAYOUT_INTERVAL = 0.07 / (0.72 * 0.9 * 0.85);
+const PUSHER_STROKE = 71 * 1.1;
+// Travel and linear speed both changed, so the cycle scales by their ratio.
+const PUSHER_CYCLE = 3.7 * 1.1 / 1.2;
+const PUSHER_RATE = 2 * Math.PI / PUSHER_CYCLE;
 const boardPoint = (x,y) => Vec2(x/BOARD_SCALE, y/BOARD_SCALE);
 
 function solidSegment(body, x1, y1, x2, y2, radius) {
@@ -737,17 +741,17 @@ export class PusherPhysics {
     this.PUSHER_HALF_W = (LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT) / 2;
     this.PUSHER_Z = PUSHER_THICKNESS; // 精确等于 (2 * R) * 0.9 ≈ 38.23
 
-    // 推板前后行程同步加长 15%：缩到最里面 minY = 104，推到最外边 maxY = 175
-    // 在活动区域 [0, 175] 内第一层推动盘与第二层底盘左右完全重合，推到最外边 y = 175 才开始直线向外扩展！
+    // 后止点保持原位。下层盘和侧挡从推盘的前止点开始向外扩展。
     this.PUSHER_MIN_Y = 104;
     this.stripperDepth = this.PUSHER_MIN_Y * .25;
-    this.PUSHER_MAX_Y = 175;
+    this.PUSHER_MAX_Y = this.PUSHER_MIN_Y + PUSHER_STROKE;
     // Rebalance front returns and side recovery with the forward contact solver.
     this.SIDE_BAFFLE_END_Y = CABINET.deckFront - 225;
     this.pusherTime = 0;
     this.deckRemainder = 0;
     this.pusherY = 139.5;
     this.prevPusherY = 139.5;
+    this.resumeStroke();
 
     this.coins = [];
     this.fallingCoins = [];
@@ -1077,17 +1081,22 @@ export class PusherPhysics {
     }
   }
 
+  resumeStroke() {
+    // Retain the saved plate position and direction when a snapshot predates a stroke change.
+    const lag = (this.deckRemainder || 0) * PUSHER_RATE;
+    const sampledPhase = (this.pusherPhase ?? this.pusherTime * 1.1) - lag;
+    const progress = (this.pusherY - this.PUSHER_MIN_Y) / PUSHER_STROKE;
+    const angle = Math.asin(Math.max(-1, Math.min(1, progress * 2 - 1)));
+    this.pusherPhase = (Math.cos(sampledPhase) < 0 ? Math.PI - angle : angle) + lag;
+  }
+
   update(dt, compact = false) {
     this.releaseLandings();
     // 1. 长方形推板前后平滑往复运动（最里端保留约 3 行硬币）
-    const rate = 2*Math.PI/3.7;
-    // Carry the outgoing release’s stroke phase forward when opening an old save.
-    this.pusherPhase = ((this.pusherPhase ?? this.pusherTime*1.1) + dt*rate) % (2*Math.PI);
+    this.pusherPhase = (this.pusherPhase + dt * PUSHER_RATE) % (2 * Math.PI);
     this.pusherTime += dt;
     this.prevPusherY = this.pusherY;
-    const mid = (this.PUSHER_MIN_Y + this.PUSHER_MAX_Y) * .5;
-    const amp = (this.PUSHER_MAX_Y - this.PUSHER_MIN_Y) * .5;
-    const plateAt = lag => mid + Math.sin(this.pusherPhase - lag*rate) * amp;
+    const plateAt = lag => this.PUSHER_MIN_Y + (1 + Math.sin(this.pusherPhase - lag * PUSHER_RATE)) * PUSHER_STROKE / 2;
 
     if (this.coins.length || this.deck) {
       this.deck ??= new RigidDeck(this, CABINET);

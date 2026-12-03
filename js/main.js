@@ -626,6 +626,9 @@ class CoinPusherGame {
       } else if (unitIndex === 'drop') {
         if (this.hall.playing && this.isSpectating) this.hall.standUp();
         if (!this.hall.playing) this.hall.openDrop(true);
+      } else if (unitIndex === 'pinball') {
+        if (this.hall.playing && this.isSpectating) this.hall.standUp();
+        if (!this.hall.playing) this.hall.openPinball(true);
       } else if (this.cloudMode && Number.isInteger(unitIndex)) {
         this.hall.watchMachine(unitIndex);
       }

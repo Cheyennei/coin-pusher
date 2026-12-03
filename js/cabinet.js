@@ -516,9 +516,9 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   shield.add(shieldGlow);
   shieldGlow.position.z = -2;
 
-  // ==================== 8. 加长 15% 后的双层推币盘与左右侧翼内护台 ====================
+  // ==================== 8. 双层推币盘与左右侧翼内护台 ====================
   const hw = pusher.PUSHER_HALF_W;
-  const knee = pusher.PUSHER_MAX_Y; // 175
+  const knee = pusher.PUSHER_MAX_Y;
   const frontWidth = pusher.fanHalfWidth(front);
 
   slab(

@@ -82,6 +82,7 @@ export function restoreMachineState(unit, state) {
   }
 
   Object.assign(pusher, fields(state.pusher, PUSHER_FIELDS));
+  pusher.resumeStroke();
   pusher.coins = state.pusher.coins.map(({ carrierIndex, _cid, ...coin }) => coin);
   state.pusher.coins.forEach(({ carrierIndex }, i) => {
     pusher.coins[i].carrier = pusher.coins[carrierIndex] ?? null;
@@ -101,6 +102,8 @@ export function importMachineSeed(unit, seed) {
   const { pusher, board, screen } = unit;
   unit.pools = seed.pools;
   Object.assign(pusher, { pusherY: seed.pusherY, prevPusherY: seed.pusherY, pusherTime: seed.pusherTime });
+  pusher.pusherPhase = undefined;
+  pusher.resumeStroke();
   pusher.coins = seed.deck.map(({ x, y, z, tint, rot }) => ({
     ...pusher.makeCoin(x, y, z, tint, y <= pusher.pusherY && z >= pusher.PUSHER_Z - 0.2),
     rot,

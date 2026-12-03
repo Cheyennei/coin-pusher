@@ -2,9 +2,11 @@ import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { CABINET, HALL } from './config.js';
 import { buildHall } from './hall-world.js';
 import { HallNetwork } from './hall-network.js';
-import { SERVICE, nearbyService } from './service-layout.js';
+import { SERVICE, nearbyService, nearbyScratchTable } from './service-layout.js';
 import { HorseDerbyController } from './derby-ui.js';
 import { MonsterDropController } from './drop-ui.js';
+import { PinballController } from './pinball-ui.js';
+import { LotteryController } from './lottery-ui.js';
 import { audio } from './audio.js';
 
 const directions = {
@@ -14,21 +16,23 @@ const directions = {
 const DEPOSIT_MS_PER_COIN = 27.5;
 const STANDING_EYE_HEIGHT = 1260;
 const SEATED_EYE_HEIGHT = 1050;
+const SEATED_PITCH = -.15;
 
 export class ArcadeHall {
   constructor(game) {
     this.game = game;
     this.floorY = CABINET.pedestalBottom;
-    this.stoolDepth = HALL.machineZ + CABINET.seatDepth;
+    this.stoolDepth = HALL.seatZ;
     this.world = buildHall(game.view.scene, this.floorY, this.stoolDepth, game.view.compact);
     game.view.scene.traverse(object => {
       if (object.isLight) {
         object.layers.enable(this.world.derbyTable.viewerLayer);
         object.layers.enable(this.world.dropMachine.viewerLayer);
+        object.layers.enable(this.world.pinballMachine.viewerLayer);
       }
     });
     this.player = this.world.avatar.root;
-    this.player.position.set(-545,0,this.stoolDepth+980);
+    this.player.position.set(-545,0,1690);
     this.camera = new T.PerspectiveCamera(75,1,10,14000);
     this.camera.rotation.order = 'YXZ';
     this.pitch = 0;
@@ -50,6 +54,8 @@ export class ArcadeHall {
     this.gotoDerbyBtn = document.getElementById('hall-goto-derby');
     this.dropBtn = document.getElementById('hall-drop');
     this.gotoDropBtn = document.getElementById('hall-goto-drop');
+    this.pinballBtn = document.getElementById('hall-pinball');
+    this.gotoPinballBtn = document.getElementById('hall-goto-pinball');
     this.carriedEl = document.getElementById('hall-carried');
     this.hint = document.getElementById('hall-hint');
     this.cardEl = document.getElementById('hall-card');
@@ -59,6 +65,10 @@ export class ArcadeHall {
     this.autoWalkTarget = null;
     this.derby = new HorseDerbyController(this);
     this.dropGame = new MonsterDropController(this);
+    this.pinballGame = new PinballController(this);
+    this.lottery = new LotteryController(this);
+    this.lotteryBtn = document.getElementById('hall-lottery');
+    this.scratchBtn = document.getElementById('hall-scratch');
     this.bindDeposit();
     this.bindCounter();
     this.bind();
@@ -88,6 +98,11 @@ export class ArcadeHall {
   get nearDrop() {
     const { x, z } = this.player.position;
     return nearbyService(x, z, 'drop');
+  }
+
+  get nearPinball() {
+    const { x, z } = this.player.position;
+    return nearbyService(x, z, 'pinball');
   }
 
   /** 距离最近的座位序号（每台机器正前方一个座位）；不在任何座位附近返回 -1 */
@@ -158,21 +173,18 @@ export class ArcadeHall {
   /** 从大厅直接进入实时围观（不占座位），或在已入座时临时切屏围观其他机台（保留原座位） */
   watchMachine(index) {
     if (index < 0 || index >= this.world.seats.length) return;
+    if (this.mode === 'sitting' || this.network.pending || this.counterDialog.open || this.depositDialog.open) return;
+    if (this.derby.open) this.closeDerby();
+    if (this.dropGame.open) this.closeDrop();
+    if (this.pinballGame?.open) this.closePinball();
+    if (this.lottery.open) this.closeLottery();
+    if (!this.playing) this.walkingLook = { yaw: this.player.rotation.y, pitch: this.pitch };
+    this.autoWalkTarget = null;
+    this.clearInput();
+    this.game.view.cancelGesture();
     this.watchingIndex = index;
-    const targetSeat = this.world.seats[index];
-    this.mode = 'playing';
-    document.body.dataset.location = 'machine';
-    this.world.room.visible = false;
-    const view = this.game.view;
-    this.game.setActiveUnit(index);
-    view.setHallMode(false);
-    view.overview = false;
-    document.getElementById('btn-overview').textContent = '查看整机';
-    view.resetCamera();
-    view.yaw = targetSeat.position.x < 0 ? .06 : targetSeat.position.x > 0 ? -.06 : 0;
-    view.setCamera();
+    this.startPlaying();
     this.network.sendWatch(index);
-    this.game.updateCloudUI?.();
   }
 
   /** 围观模式下切换回自己已入座的机台 */
@@ -188,6 +200,9 @@ export class ArcadeHall {
     this.seat = this.world.seats[index];
     this.sitFrom = this.player.position.clone();
     this.sitTime = 0;
+    this.sitYaw = this.player.rotation.y;
+    this.sitPitch = this.pitch;
+    this.stride = 0;
     this.mode = 'sitting';
     this.interact.hidden = true;
     this.hint.textContent = '正在入座';
@@ -195,20 +210,10 @@ export class ArcadeHall {
 
   startPlaying() {
     this.mode = 'playing';
-    this.watchingIndex = this.seatIndex;
     document.body.dataset.location = 'machine';
-    this.world.room.visible = false;
-    const view = this.game.view;
-    this.game.setActiveUnit(this.seatIndex);
-    view.setHallMode(false);
-    view.overview = false;
-    document.getElementById('btn-overview').textContent = '查看整机';
-    view.resetCamera();
-    // 按座位位于左侧还是右侧给视角一点点侧向偏角，让机台看起来正对自己
-    view.yaw = this.seat.position.x < 0 ? .06 : this.seat.position.x > 0 ? -.06 : 0;
-    view.setCamera();
-    this.game.updateCloudUI?.();
-    document.getElementById('btn-leave-seat').focus({preventScroll:true});
+    this.game.setActiveUnit(this.watchingIndex);
+    this.resetMachineLook();
+    this.game.canvas.focus({preventScroll:true});
   }
 
   standUp(notify = true) {
@@ -232,7 +237,11 @@ export class ArcadeHall {
       this.unstickFromSeats();
       this.player.rotation.y = 0;
       this.pitch = 0;
+    } else if (this.walkingLook) {
+      this.player.rotation.y = this.walkingLook.yaw;
+      this.pitch = this.walkingLook.pitch;
     }
+    this.walkingLook = null;
     this.seatIndex = null;
     game.syncJamPanel();
     this.world.avatar.pose(0,0);
@@ -249,6 +258,8 @@ export class ArcadeHall {
   openDerby(walkIfFar = false) {
     if (this.mode !== 'walking' || this.counterDialog.open || this.depositDialog.open) return;
     if (this.dropGame?.open) this.closeDrop();
+    if (this.pinballGame?.open) this.closePinball();
+    if (this.lottery.open) this.closeLottery();
     if (!this.nearDerby) {
       if (walkIfFar) {
         this.autoWalkTarget = { x: SERVICE.derby.x, z: SERVICE.derby.z - 820, kind: 'derby' };
@@ -275,6 +286,8 @@ export class ArcadeHall {
   openDrop(walkIfFar = false) {
     if (this.mode !== 'walking' || this.counterDialog.open || this.depositDialog.open) return;
     if (this.derby?.open) this.closeDerby();
+    if (this.pinballGame?.open) this.closePinball();
+    if (this.lottery.open) this.closeLottery();
     if (!this.nearDrop) {
       if (walkIfFar) {
         this.autoWalkTarget = { x: SERVICE.drop.x - 620, z: SERVICE.drop.z, kind: 'drop' };
@@ -298,23 +311,156 @@ export class ArcadeHall {
     this.game.canvas.focus({ preventScroll: true });
   }
 
+  openPinball(walkIfFar = false) {
+    if (this.mode !== 'walking' || this.counterDialog.open || this.depositDialog.open) return;
+    if (this.derby?.open) this.closeDerby();
+    if (this.dropGame?.open) this.closeDrop();
+    if (this.lottery.open) this.closeLottery();
+    if (!this.nearPinball) {
+      if (walkIfFar) {
+        const { x, z } = SERVICE.pinball;
+        const target = { x: x - 620, z, kind: 'pinball' };
+        const player = this.player.position;
+        if (player.x < 1450) {
+          const aisleZ = player.z > 4300 ? z : Math.min(player.z, 2240);
+          this.autoWalkTarget = {
+            x: 1640,
+            z: aisleZ,
+            kind: 'pinball',
+            next: { x: 1640, z, kind: 'pinball', next: target },
+          };
+        } else {
+          this.autoWalkTarget = { x: 1640, z, kind: 'pinball', next: target };
+        }
+        this.hint.textContent = '🎯 正在走向弹珠欢乐园…';
+      }
+      return;
+    }
+    this.autoWalkTarget = null;
+    this.clearInput();
+    this.network.move?.();
+    document.body.dataset.pinball = '1';
+    this.pinballGame.setOpen(true);
+    this.updateCamera();
+  }
+
+  closePinball() {
+    if (!this.pinballGame?.open) return;
+    delete document.body.dataset.pinball;
+    this.pinballGame.setOpen(false);
+    this.updateCamera();
+    this.game.canvas.focus({ preventScroll: true });
+  }
+
+  get nearLottery() {
+    const { x, z } = this.player.position;
+    return nearbyService(x,z,'lottery');
+  }
+
+  get nearScratch() {
+    const { x, z } = this.player.position;
+    return nearbyScratchTable(x,z);
+  }
+
+  openLottery() {
+    const atTable = this.nearScratch;
+    if (this.mode !== 'walking' || this.depositDialog.open || this.counterDialog.open) return;
+    if (!this.nearLottery && !atTable) return;
+    if (this.derby.open) this.closeDerby();
+    if (this.dropGame.open) this.closeDrop();
+    if (this.pinballGame?.open) this.closePinball();
+    this.autoWalkTarget = null;
+    this.clearInput();
+    document.body.dataset.lottery = '1';
+    this.lottery.setOpen(true, atTable);
+  }
+
+  faceLotteryMachine() {
+    const { x,z } = this.player.position;
+    this.player.rotation.y = Math.atan2(x-SERVICE.lottery.x,z-SERVICE.lottery.z);
+    this.pitch = -.16;
+    this.updateCamera();
+  }
+
+  goToLottery() {
+    if (this.mode !== 'walking') return;
+    if (this.lottery.open) this.closeLottery();
+    const { x, z } = SERVICE.lottery;
+    const target = { x:x+1080, z, kind:'lottery' };
+    const player = this.player.position;
+    // Approach via the aisle between the café and the derby table instead of cutting through either.
+    const kind = 'lottery';
+    if (player.x > -1080 && player.z > 2500 && player.z < 4200) {
+      const crossingZ = player.z < 3200 ? 2340 : 4380;
+      this.autoWalkTarget = {x:player.x,z:crossingZ,kind,next:{x:-1600,z:crossingZ,kind,next:target}};
+    } else if (player.z < z - 540 || player.x > -1080) {
+      this.autoWalkTarget = {x:-1600,z:player.z,kind,next:{x:-1600,z,kind,next:target}};
+    } else {
+      this.autoWalkTarget = target;
+    }
+  }
+
+  closeLottery() {
+    if (!this.lottery.open) return;
+    delete document.body.dataset.lottery;
+    this.lottery.setOpen(false);
+    this.updateCamera();
+    this.game.canvas.focus({ preventScroll:true });
+  }
+
   bind() {
     const canvas = this.game.canvas;
+    const lotteryRay = new T.Raycaster();
+    const lotteryPointer = new T.Vector2();
+    const ticketAt = event => {
+      if (!this.nearLottery) return null;
+      const machine = this.world.lotteryMachine;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const x = (event.clientX - rect.left) / rect.width;
+      const y = (event.clientY - rect.top) / rect.height;
+      if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+      const camera = this.camera;
+      camera.updateMatrixWorld();
+      machine.group.updateWorldMatrix(true,true);
+      lotteryPointer.set(x*2-1, 1-y*2);
+      lotteryRay.setFromCamera(lotteryPointer,camera);
+      return lotteryRay.intersectObjects(machine.ticketFaces,false)[0]?.object.userData.ticket ?? null;
+    };
     canvas.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || this.lookDrag || this.mode !== 'walking' ||
-          this.derby.open || this.dropGame?.open || document.querySelector('dialog[open]')) return;
-      this.lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (event.button !== 0 || !event.isPrimary || this.lookDrag || this.mode !== 'walking' ||
+          this.derby.open || this.dropGame?.open || this.pinballGame?.open || document.querySelector('dialog[open]')) return;
+      const ticket = ticketAt(event);
+      if (this.lottery.open && !ticket) return;
+      this.lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, ticket };
       canvas.setPointerCapture(event.pointerId);
       canvas.focus({ preventScroll: true });
     });
     canvas.addEventListener('pointermove', event => {
       const drag = this.lookDrag;
-      if (!drag || drag.id !== event.pointerId) return;
-      const gain = event.pointerType === 'mouse' ? .0035 : 2.5 / Math.min(canvas.clientWidth, canvas.clientHeight);
-      this.turn((drag.x - event.clientX) * gain);
-      this.pitch = T.MathUtils.clamp(this.pitch + (drag.y - event.clientY) * gain, -1.22, 1.22);
+      if (!drag || drag.id !== event.pointerId) {
+        if (this.mode === 'walking') {
+          canvas.style.cursor = !this.derby.open && !this.dropGame.open && !this.pinballGame?.open &&
+            !document.querySelector('dialog[open]') && ticketAt(event) ? 'pointer' : '';
+        }
+        return;
+      }
+      if (drag.ticket) {
+        if (Math.hypot(event.clientX-drag.x,event.clientY-drag.y) <= 5) return;
+        drag.ticket = null;
+      }
+      if (this.lottery.open) return;
+      this.look(drag.x - event.clientX, drag.y - event.clientY, event.pointerType);
       drag.x = event.clientX;
       drag.y = event.clientY;
+    });
+    canvas.addEventListener('pointerup', event => {
+      const drag = this.lookDrag;
+      if (!drag || drag.id !== event.pointerId) return;
+      this.lookDrag = null;
+      if (!drag.ticket || event.button !== 0 ||
+          Math.hypot(event.clientX-drag.x,event.clientY-drag.y) > 5 || ticketAt(event) !== drag.ticket) return;
+      this.lottery.buySample(drag.ticket);
     });
     canvas.addEventListener('lostpointercapture', event => {
       if (this.lookDrag?.id === event.pointerId) this.lookDrag = null;
@@ -326,12 +472,25 @@ export class ArcadeHall {
     this.gotoDerbyBtn?.addEventListener('click', () => this.openDerby(true));
     this.dropBtn?.addEventListener('click', () => this.openDrop());
     this.gotoDropBtn?.addEventListener('click', () => this.openDrop(true));
+    this.pinballBtn?.addEventListener('click', () => this.openPinball());
+    this.gotoPinballBtn?.addEventListener('click', () => this.openPinball(true));
+    this.lotteryBtn.addEventListener('click', () => this.openLottery());
+    this.scratchBtn.addEventListener('click', () => this.openLottery());
+    document.getElementById('hall-goto-lottery').addEventListener('click', () => this.goToLottery());
     document.getElementById('btn-leave-seat').addEventListener('click',()=>this.standUp());
     window.addEventListener('keydown',e=>{
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
       if (e.target?.matches?.('input, textarea, select')) return;
       if (this.playing) {
         if (e.code==='Escape' && document.getElementById('rules-modal').classList.contains('hidden')) this.standUp();
+        if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          e.preventDefault();
+          this.keys.add(e.code);
+        }
+        return;
+      }
+      if (this.lottery.open) {
+        if (e.code === 'Escape') this.closeLottery();
         return;
       }
       if (this.derby?.open) {
@@ -351,6 +510,16 @@ export class ArcadeHall {
         }
         return;
       }
+      if (this.pinballGame?.open) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.closePinball();
+        } else if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          this.pinballGame.onKeyDownSpace();
+        }
+        return;
+      }
       if (this.mode !== 'walking') return;
       if (directions[e.code]) {
         e.preventDefault();
@@ -358,15 +527,22 @@ export class ArcadeHall {
         this.keys.add(e.code);
       } else if (e.code==='KeyE' && !e.repeat) {
         e.preventDefault();
-        // 按靠近优先级触发：服务台 / 存币机 / 超级落球王 / 皇家赛马机 / 推币机入座
         if (this.nearCounter) this.openCounter();
         else if (this.nearDeposit) this.openDeposit();
+        else if (this.nearScratch) this.openLottery();
+        else if (this.nearPinball) this.openPinball();
         else if (this.nearDrop) this.openDrop();
         else if (this.nearDerby) this.openDerby();
+        else if (this.nearLottery) this.openLottery();
         else this.sitNearest();
       }
     });
-    window.addEventListener('keyup',e=>this.keys.delete(e.code));
+    window.addEventListener('keyup',e=>{
+      this.keys.delete(e.code);
+      if (e.code === 'Space' && this.pinballGame?.open) {
+        this.pinballGame.onKeyUpSpace();
+      }
+    });
     window.addEventListener('blur',()=>this.clearInput());
     document.addEventListener('visibilitychange',()=>{ if(document.hidden) this.clearInput(); });
     document.querySelectorAll('#hall-pad button').forEach(btn=>{
@@ -393,37 +569,52 @@ export class ArcadeHall {
     this.player.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw));
   }
 
+  look(dx, dy, pointerType) {
+    const canvas = this.game.canvas;
+    const gain = pointerType === 'mouse' ? .0035 : 2.5 / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight));
+    this.turn(dx * gain);
+    this.pitch = T.MathUtils.clamp(this.pitch + dy * gain, -1.22, 1.22);
+  }
+
+  resetMachineLook() {
+    if (!this.playing) return;
+    this.player.rotation.y = 0;
+    this.pitch = SEATED_PITCH;
+    this.updateCamera();
+  }
+
   updateCamera() {
-    const {x,z} = this.player.position;
+    const {x,z} = this.playing ? this.world.seats[this.watchingIndex].position : this.player.position;
     const aspect = this.game.canvas.clientWidth/Math.max(1,this.game.canvas.clientHeight);
     const derbyOpen = Boolean(this.derby?.open);
     const dropOpen = Boolean(this.dropGame?.open);
+    const pinballOpen = Boolean(this.pinballGame?.open);
     const serviceOpen = this.depositDialog.open || this.counterDialog.open;
-    this.world.entrance.visible = !derbyOpen && !dropOpen;
-    const fov = derbyOpen || dropOpen || serviceOpen ? (aspect < .85 ? 64 : 47) : (aspect < .85 ? 84 : 75);
+    this.world.entrance.visible = !derbyOpen && !dropOpen && !pinballOpen;
+    const fov = derbyOpen || dropOpen || pinballOpen || serviceOpen ? (aspect < .85 ? 64 : 47) : (aspect < .85 ? 84 : 75);
     if (aspect !== this.camera.aspect || fov !== this.camera.fov) {
       this.camera.aspect = aspect;
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
-    if (derbyOpen || dropOpen) return;
+    if (derbyOpen || dropOpen || pinballOpen) return;
     if (serviceOpen) {
       const atCounter = this.counterDialog.open;
-      const station = (atCounter ? this.world.serviceCounter : this.world.kiosk).group.position;
+      const station = atCounter ? SERVICE.counter : SERVICE.deposit;
       const portrait = aspect < .85;
-      const distance = portrait ? Math.max(900, (atCounter ? 650 : 540)/aspect) : 1160;
-      const offset = portrait ? 0 : 115;
-      const height = atCounter ? 330 + distance*.33 : 490 + distance*.62;
-      this.camera.position.set(station.x - distance*(atCounter ? .14 : .29), this.floorY + height, station.z + distance);
-      this.camera.lookAt(station.x + offset, this.floorY + (atCounter ? (portrait ? 220 : 340) : (portrait ? 350 : 430)), station.z);
+      const distance = portrait ? Math.max(1040, station.width / aspect) : 1450;
+      const offset = portrait ? 0 : -150;
+      const targetY = atCounter ? 625 : 710;
+      this.camera.position.set(station.x + station.frontX * distance - station.frontZ * offset,
+        this.floorY + targetY + (portrait ? 600 : 520), station.z + station.frontZ * distance + station.frontX * offset);
+      this.camera.lookAt(station.x + station.frontX * 100, this.floorY + targetY, station.z);
       return;
     }
-    const seated = this.mode === 'sitting' ? T.MathUtils.smoothstep(this.sitTime, 0, .78) : 0;
-    const bob = this.reducedMotion.matches ? 0 : 4 * this.stride * this.stride;
+    const seated = this.playing ? 1 : this.mode === 'sitting' ? T.MathUtils.smoothstep(this.sitTime, 0, .78) : 0;
+    const bob = this.mode !== 'walking' || this.reducedMotion.matches ? 0 : 4 * this.stride * this.stride;
     const eyeHeight = T.MathUtils.lerp(STANDING_EYE_HEIGHT, SEATED_EYE_HEIGHT, seated);
-    const pitch = T.MathUtils.lerp(this.pitch, .26, seated);
     this.camera.position.set(x, this.floorY + eyeHeight + bob, z);
-    this.camera.rotation.set(pitch, this.player.rotation.y, 0, 'YXZ');
+    this.camera.rotation.set(this.pitch, this.player.rotation.y, 0, 'YXZ');
   }
 
   // ==================== 存币机：从随身倒币 → 旋转数币 → 存入账户 ====================
@@ -506,6 +697,7 @@ export class ArcadeHall {
     this.autoWalkTarget = null;
     this.closeDerby();
     this.closeDrop();
+    this.closePinball();
     this.closeDeposit();
     if (this.counterDialog.open) this.counterDialog.close();
   }
@@ -683,19 +875,28 @@ export class ArcadeHall {
     this.updateDispenser();
     this.derby?.update(performance.now());
     this.dropGame?.update(dt);
-    if (this.playing) return;
+    this.pinballGame?.update(dt, performance.now());
+    this.lottery.update(performance.now());
+    if (this.playing) {
+      if (!document.querySelector('dialog[open]')) {
+        this.turn((Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'))) * dt * 1.8);
+      }
+      this.updateCamera();
+      return;
+    }
     if (this.mode==='sitting') {
       this.sitTime += dt;
       const t=Math.min(1,this.sitTime/.78), ease=t*t*(3-2*t);
       const target=this.seat.position;
       this.player.position.x=T.MathUtils.lerp(this.sitFrom.x,target.x,ease);
       this.player.position.z=T.MathUtils.lerp(this.sitFrom.z,target.z,ease);
-      this.player.rotation.y *= Math.exp(-dt*12);
+      this.player.rotation.y = this.sitYaw * (1 - ease);
+      this.pitch = T.MathUtils.lerp(this.sitPitch, SEATED_PITCH, ease);
       this.world.avatar.pose(0,ease);
       if (t===1) this.startPlaying();
     } else if (this.mode==='walking') {
       let dx=0,dz=0;
-      if (!this.derby?.open && !this.dropGame?.open && !this.depositDialog.open && !this.counterDialog.open) {
+      if (!this.derby?.open && !this.dropGame?.open && !this.pinballGame?.open && !this.lottery.open && !this.depositDialog.open && !this.counterDialog.open) {
         this.turn((Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'))) * dt * 1.8);
         const motion = new Set(this.keys);
         motion.delete('ArrowLeft');
@@ -711,17 +912,25 @@ export class ArcadeHall {
         dz = Math.cos(yaw)*dz - Math.sin(yaw)*localX;
         if (!dx && !dz && this.autoWalkTarget) {
           const targetKind = this.autoWalkTarget.kind || 'derby';
-          const arrived = targetKind === 'drop' ? this.nearDrop : this.nearDerby;
+          const arrived = targetKind === 'pinball'
+            ? this.nearPinball
+            : targetKind === 'drop'
+              ? this.nearDrop
+              : targetKind === 'derby' && this.nearDerby;
+          const open = () => {
+            if (targetKind === 'lottery') this.faceLotteryMachine();
+            else if (targetKind === 'pinball') this.openPinball();
+            else if (targetKind === 'drop') this.openDrop();
+            else this.openDerby();
+          };
           if (arrived) {
-            if (targetKind === 'drop') this.openDrop(false);
-            else this.openDerby(false);
+            open();
           } else {
             const tx = this.autoWalkTarget.x - this.player.position.x;
             const tz = this.autoWalkTarget.z - this.player.position.z;
             if (Math.hypot(tx, tz) < 40) {
-              this.autoWalkTarget = null;
-              if (targetKind === 'drop') this.openDrop(false);
-              else this.openDerby(false);
+              this.autoWalkTarget = this.autoWalkTarget.next ?? null;
+              if (!this.autoWalkTarget) open();
             } else {
               dx = tx;
               dz = tz;
@@ -759,13 +968,23 @@ export class ArcadeHall {
       }
       const atCounter = this.nearCounter;
       const atKiosk = this.nearDeposit && !atCounter;
-      const atDrop = this.nearDrop && !atCounter && !atKiosk && near < 0;
-      const atDerby = this.nearDerby && !atCounter && !atKiosk && !atDrop && near < 0;
+      const atPinball = this.nearPinball && !atCounter && !atKiosk && near < 0;
+      const atDrop = this.nearDrop && !atCounter && !atKiosk && !atPinball && near < 0;
+      const atDerby = this.nearDerby && !atCounter && !atKiosk && !atPinball && !atDrop && near < 0;
+      const atTable = this.nearScratch;
+      const atLottery = !atTable && this.nearLottery;
+      this.lotteryBtn.hidden = !atLottery;
+      this.scratchBtn.hidden = !atTable;
+      if (atLottery && !this.wasAtLottery) this.network.chat?.setOpen(false);
+      this.wasAtLottery = atLottery;
       this.counterBtn.hidden = !atCounter;
       if (this.interact.hidden===(near>=0)) this.interact.hidden=near<0;
       if (this.depositBtn) {
         if (this.depositBtn.hidden===atKiosk) this.depositBtn.hidden=!atKiosk;
         if (atCounter || atKiosk) this.interact.hidden=true;
+      }
+      if (this.pinballBtn) {
+        this.pinballBtn.hidden = !atPinball;
       }
       if (this.dropBtn) {
         this.dropBtn.hidden = !atDrop;
@@ -773,13 +992,16 @@ export class ArcadeHall {
       if (this.derbyBtn) {
         this.derbyBtn.hidden = !atDerby;
       }
-      const prompt = atCounter ? '服务台 · 从账户取币后即可投币、落球或赛马押注'
+      const prompt = atCounter ? '服务台 · 从账户取币后即可投币、落球、打弹珠或赛马押注'
         : atKiosk ? `存币机 · 随身 ${this.carriedCount()} 枚，按 E 存入账户`
+        : atTable ? '刮奖桌 · 按 E 打开票夹刮奖'
+        : atLottery ? this.lottery.hallMessage || '星光彩票售卖机 · 点击机柜票样直接购票'
+        : atPinball ? '🎯 弹珠欢乐园 · 按 E 选币投币摇倍率，把钢珠打进红灯槽赢大奖'
         : atDrop ? '🔴 超级落球大转盘 · 按 E 瞄准金孔拍球搏大奖'
         : atDerby ? '🐎 黄金皇家赛马机 · 按 E 打开押注台与俯瞰实况'
         : occupant ? `${near+1} 号机 · 游客 ${occupant.id}${occupant.online ? ' 游玩中（可点击围观实时实况）' : ' 重连中'}`
         : this.network.pending ? '正在确认座位…'
-        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机、皇家赛马或超级落球王游玩，右侧服务台取币';
+        : near>=0 ? `${near+1} 号机 · 大魔术师推币机` : '走近推币机、皇家赛马、超级落球王或弹珠机游玩，右侧服务台取币';
       if (this.hint.textContent!==prompt) this.hint.textContent=prompt;
       this.updateWallet();
     }

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>星光游戏厅 · 管理后台</title>
-  <link rel="stylesheet" href="/admin.css">
-  <script type="module" src="/admin.js"></script>
+  <link rel="stylesheet" href="admin.css">
+  <script type="module" src="admin.js"></script>
 </head>
 <body>
   <main>
@@ -18,6 +18,37 @@
       <div><span>当前在线账户</span><b id="online-total">—</b></div>
       <div><span>正常连接的机台</span><b id="machine-total">—</b></div>
       <div><span>机台占用</span><b id="seat-total">—</b></div>
+    </section>
+    <section class="directory machine-analysis" aria-labelledby="analysis-title">
+      <div class="toolbar">
+        <h2 id="analysis-title">机台分析</h2>
+        <select id="analysis-period" aria-label="统计时间">
+          <option value="all">全部历史</option>
+          <option value="today">今天</option>
+          <option value="week">近 7 天</option>
+        </select>
+        <button type="button" id="analysis-refresh">刷新统计</button>
+      </div>
+      <p id="analysis-status" class="status" role="status">正在读取机台账本…</p>
+      <div class="scroll-table"><table>
+        <caption>大魔术师推币机</caption>
+        <thead><tr>
+          <th scope="col">机台</th><th scope="col">总入币</th><th scope="col">奖励币 / 次数</th>
+          <th scope="col">前槽出币</th><th scope="col">收到随身</th><th scope="col">侧方回收</th>
+          <th scope="col">当前槽币</th><th scope="col">盈亏</th><th scope="col">盈亏率</th>
+        </tr></thead>
+        <tbody id="pusher-analysis"></tbody>
+      </table></div>
+      <p class="analysis-note">总入币含随身投币和槽币回投。盈亏 = 总入币 − 前槽出币。盈亏率 = 盈亏 ÷ 总入币。侧方回收属于机内回收，前槽出币后收到随身的数量单独记录。</p>
+      <div class="scroll-table"><table>
+        <caption>其他游戏机</caption>
+        <thead><tr>
+          <th scope="col">机台</th><th scope="col">入币</th><th scope="col">派奖到账</th>
+          <th scope="col">活动量</th><th scope="col">盈亏</th><th scope="col">盈亏率</th>
+        </tr></thead>
+        <tbody id="arcade-analysis"></tbody>
+      </table></div>
+      <p class="analysis-note">其他游戏机从本次更新起记账。盈亏 = 入币 − 派奖到账。统计日期按北京时间划分，零投入时显示“—”。</p>
     </section>
     <section class="directory" aria-labelledby="accounts">
       <div class="toolbar">
@@ -41,7 +72,7 @@
     <form id="edit">
       <label id="name-group">账号<input name="name" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\-]{3,32}" autocomplete="off" required></label>
       <label id="action-group" hidden>操作<select name="action"></select></label>
-      <label id="password-group" hidden>新密码<input name="password" type="password" minlength="8" maxlength="96" autocomplete="new-password"></label>
+      <label id="password-group" hidden>新密码<input name="password" type="password" minlength="12" maxlength="96" autocomplete="new-password"></label>
       <label id="label-group" hidden>备注<input name="label" maxlength="48" autocomplete="off"></label>
       <label id="delta-group" hidden>增减代币<input name="delta" type="number" step="1" min="-1000000" max="1000000" placeholder="例如 50 或 -20"></label>
       <label id="reason-group" hidden>调整原因<input name="reason" maxlength="100"></label>

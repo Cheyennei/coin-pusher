@@ -1,0 +1,16 @@
+redir /admin /admin/ 308
+
+handle_path /admin/* {
+  reverse_proxy 127.0.0.1:8770 {
+    header_up Host 121.41.208.184
+    header_up X-Arcade-Client-IP {http.request.remote.host}
+  }
+}
+
+handle {
+  reverse_proxy 127.0.0.1:8771 {
+    header_up Host 121.41.208.184
+    header_up X-Arcade-Client-IP {http.request.remote.host}
+    header_up -Authorization
+  }
+}

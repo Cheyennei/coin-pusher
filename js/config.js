@@ -1,3 +1,5 @@
+import { PUSHER_LAYOUT } from './service-layout.js';
+
 // 8 种经典图案配置（严格按参考图一从左到右顺序与配色）
 export const SYMBOLS = [
   { id: 'fan',      name: '扇子',   color: '#ff9f43', initPool: 32, weight: 15 },
@@ -63,14 +65,15 @@ export const HALL = {
   halfWidth: 3450,             // 左右侧墙半宽
   backWallZ: -1150,            // 后墙位置（三连机背后）
   frontWallZ: 5100,            // 前墙位置（漫游区最远端）
-  machineZ: 350,               // 三连机底座中心 z
+  machineZ: PUSHER_LAYOUT.machineZ, // 三连机机柜原点 z
+  seatZ: PUSHER_LAYOUT.seatZ,
   ceilingY: 2720,              // 吊顶高度（相对地面）
 };
 export const POOL_MAX = 100;
 
 // 游戏厅三连机：三台机器左右并排，每台机器正前方各配一个座位
-export const MACHINE_COUNT = 3;
-export const MACHINE_SPACING = 1000;
+export const MACHINE_COUNT = PUSHER_LAYOUT.count;
+export const MACHINE_SPACING = PUSHER_LAYOUT.spacing;
 export const machineX = (index) => (index - (MACHINE_COUNT - 1) / 2) * MACHINE_SPACING;
 
 // 叠叠乐 1~6 层对应倍率

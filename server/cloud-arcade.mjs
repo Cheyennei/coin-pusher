@@ -19,9 +19,13 @@ import { fileURLToPath } from 'node:url';
 import { PlayLedger } from './play-ledger.mjs';
 import { JackpotBank } from './jackpot-bank.mjs';
 import { Accounts } from './accounts.mjs';
-import { nearbyService } from '../js/service-layout.js';
+import { PUSHER_LAYOUT, nearbyService, nearbyScratchTable } from '../js/service-layout.js';
 import { HorseDerbyEngine, DERBY_MAX_BET, QUINELLA_PAIRS } from '../js/horse-derby.js';
 import { MonsterDropEngine, DROP_MULTIPLIERS } from '../js/monster-drop.js';
+import { PinballArcadeEngine, PINBALL_BETS } from '../js/pinball-game.js';
+import { lotteryAction } from '../js/lottery.js';
+import { trackArcadeActivity } from './machine-analysis.mjs';
+import { AttemptGate, requestClient } from './auth-security.mjs';
 import { jackpotContribution } from '../js/jackpots.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
 import { createAdminServer } from './admin.mjs';
@@ -30,9 +34,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const WORKER_URL = new URL('./machine-worker.mjs', import.meta.url);
 
-const MACHINE_COUNT = 3;
-const SEAT_X = [-1000, 0, 1000];
-const SEAT_Z = 710;
+const { count: MACHINE_COUNT, spacing: SEAT_SPACING, seatZ: SEAT_Z } = PUSHER_LAYOUT;
+const SEAT_X = Array.from({ length: MACHINE_COUNT }, (_, i) => (i - (MACHINE_COUNT - 1) / 2) * SEAT_SPACING);
 const GRACE_MS = 15000;
 const CAPACITY = 48;
 const CHAT_MAX_LENGTH = 240;
@@ -150,6 +153,12 @@ export class CloudArcade {
         }
       },
       onBallSettle: (res) => this._handleMonsterDropSettle(res),
+    });
+
+    // 《弹珠欢乐园 / 经典红灯打弹珠机》权威引擎（选币投币→随机倍率亮红灯→弹簧蓄力弹射）
+    this.pinball = new PinballArcadeEngine({
+      getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
+      onSettle: (res) => this._handlePinballSettle(res),
     });
 
     this.ready = Promise.all(
@@ -291,17 +300,12 @@ export class CloudArcade {
       for (const g of online) g.ws.send(payload);
     }
 
-    // 2. 二进制动态/静态帧按需推送（机台视角仅发当前看的那 1 台！）
+    // 2. 大厅与坐姿共用场景，所有机台都继续接收二进制实时帧。
     const dynBuf = msg.dynAb ? Buffer.from(msg.dynAb) : null;
     const trayBuf = msg.trayAb ? Buffer.from(msg.trayAb) : null;
     if (!dynBuf && !trayBuf) return;
 
     for (const g of online) {
-      const isWatched = g.watching === null || g.watching === index;
-      if (!isWatched) {
-        g.syncedUnits.delete(index);
-        continue;
-      }
       if (!g.syncedUnits.has(index)) {
         this.requestFullForGuest(g, index);
         continue;
@@ -353,7 +357,7 @@ export class CloudArcade {
     for (const p of payouts) {
       if (p.totalPayout > 0) {
         try {
-          this.accounts.change(p.playerId, 0, p.totalPayout);
+          this.accounts.change(p.playerId, 0, p.totalPayout, { game:'derby', payout:p.totalPayout });
           this.sendWallet(p.playerId);
         } catch (err) {
           console.error('Unable to credit derby payout:', err);
@@ -391,7 +395,7 @@ export class CloudArcade {
   _handleMonsterDropSettle(res) {
     if (res.coinsWon > 0) {
       try {
-        this.accounts.change(res.playerId, 0, res.coinsWon);
+        this.accounts.change(res.playerId, 0, res.coinsWon, { game:'drop', payout:res.coinsWon });
         this.sendWallet(res.playerId);
       } catch (err) {
         console.error('Unable to credit monster drop payout:', err);
@@ -418,6 +422,32 @@ export class CloudArcade {
         ? `🌋 ${res.name || '玩家'} 在超级落球王触发「${res.title}」！`
         : `🔴 ${res.name || '玩家'} 在超级落球王命中「${res.title}」（+${res.coinsWon} 币）！`;
       const annPacket = JSON.stringify({ type: 'cloud_tick', u: [], ann: [{ text, unit: 'drop' }] });
+      for (const g of this.guests.values()) {
+        if (g.ws?.readyState === 1) g.ws.send(annPacket);
+      }
+    }
+  }
+
+  _handlePinballSettle(res) {
+    if (res.payout > 0) {
+      try {
+        this.accounts.change(res.playerId, 0, res.payout, { game: 'pinball', payout: res.payout });
+        this.sendWallet(res.playerId);
+      } catch (err) {
+        console.error('Unable to credit pinball payout:', err);
+      }
+    }
+
+    const personalPacket = JSON.stringify({ type: 'pinball_result', ...res });
+    for (const g of this.guests.values()) {
+      if (g.accountId === res.playerId && g.ws?.readyState === 1) {
+        g.ws.send(personalPacket);
+      }
+    }
+
+    if (res.hitRed && (res.payout >= 50 || res.mult >= 8)) {
+      const text = `🎯 ${res.name || '玩家'} 在弹珠欢乐园命中 ${res.mult}× 红灯槽，赢得 +${res.payout} 币！`;
+      const annPacket = JSON.stringify({ type: 'cloud_tick', u: [], ann: [{ text, unit: 'pinball' }] });
       for (const g of this.guests.values()) {
         if (g.ws?.readyState === 1) g.ws.send(annPacket);
       }
@@ -719,7 +749,7 @@ export class CloudArcade {
         return { type: 'derby_error', text: '随身代币不足，请先到右侧服务台取币' };
       }
 
-      this.accounts.change(g.accountId, 0, -totalCost);
+      this.accounts.change(g.accountId, 0, -totalCost, { game:'derby', input:totalCost, entries:list.length });
       const jpCount = Math.floor(totalCost / 4);
       for (let k = 0; k < jpCount; k++) {
         const { index, cents } = jackpotContribution();
@@ -740,6 +770,25 @@ export class CloudArcade {
         mySlip: this.derby.playerSlip(g.accountId),
         poolTotals: this.derby.poolTotals,
       };
+    }
+
+    if (kind === 'lottery_request') {
+      const atMachine = nearbyService(g.x, g.z, 'lottery');
+      const atTable = nearbyScratchTable(g.x, g.z);
+      if (g.seat !== null || g.watching !== null || (!atMachine && !atTable) ||
+          (msg.action === 'buy' && !atMachine)) {
+        return { type: 'lottery_error', text: msg.action === 'buy'
+          ? '请走到彩票售卖机前购票。' : '请到彩票机前或刮奖桌旁操作。' };
+      }
+      const { next, reply } = lotteryAction(this.accounts.state(g.accountId), msg);
+      if (next) {
+        const activity = reply.type === 'lottery_bought'
+          ? { game:'lottery', input:reply.cost, entries:reply.quantity }
+          : { game:'lottery', payout:reply.win, redeemed:1 };
+        this.accounts.write(g.accountId, trackArcadeActivity(next,activity));
+        this.sendWallet(g.accountId);
+      }
+      return reply;
     }
 
     if (kind === 'drop_ball') {
@@ -769,12 +818,8 @@ export class CloudArcade {
       if (wallet.carried < cost) {
         return { type: 'drop_error', text: `随身代币不足（需 ${cost} 枚），请先去服务台取币` };
       }
-      this.accounts.change(g.accountId, 0, -cost);
-      const jpCount = Math.max(1, Math.floor(cost / 4));
-      for (let k = 0; k < jpCount; k++) {
-        const { index, cents } = jackpotContribution();
-        this.jackpots.add(index, cents);
-      }
+      const before = this.accounts.state(g.accountId);
+      this.accounts.change(g.accountId, 0, -cost, { game:'drop', input:cost, entries:1, at:now });
       const fired = this.monsterDrop.requestDrop(g.accountId, {
         mult,
         name: g.displayName,
@@ -782,11 +827,57 @@ export class CloudArcade {
         funded: true,
       });
       if (!fired.ok) {
-        this.accounts.change(g.accountId, 0, cost);
+        this.accounts.write(g.accountId, before);
         return { type: 'drop_error', text: fired.error || '发射失败，已退回代币' };
+      }
+      const jpCount = Math.max(1, Math.floor(cost / 4));
+      for (let k = 0; k < jpCount; k++) {
+        const { index, cents } = jackpotContribution();
+        this.jackpots.add(index, cents);
       }
       this.sendWallet(g.accountId);
       return { type: 'drop_ok', freeBalls: fired.freeBalls, cost: fired.cost };
+    }
+
+    if (kind === 'pinball_start') {
+      if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, 'pinball')) {
+        return { type: 'pinball_error', text: '请走到大厅东南侧弹珠欢乐园机台前再投币' };
+      }
+      const bet = msg.bet;
+      if (!Number.isSafeInteger(bet) || !PINBALL_BETS.includes(bet)) {
+        return { type: 'pinball_error', text: '投币挡位无效' };
+      }
+      const wallet = this.wallet(g);
+      if (wallet.carried < bet) {
+        return { type: 'pinball_error', text: `随身代币不足（需 ${bet} 枚），请先去服务台取币` };
+      }
+      const now = Date.now();
+      const before = this.accounts.state(g.accountId);
+      this.accounts.change(g.accountId, 0, -bet, { game: 'pinball', input: bet, entries: 1, at: now });
+      const started = this.pinball.startRound(g.accountId, { bet, name: g.displayName, nowMs: now });
+      if (!started.ok) {
+        this.accounts.write(g.accountId, before);
+        return { type: 'pinball_error', text: started.error || '当前已有未完成的弹珠局' };
+      }
+      const jpCount = Math.max(1, Math.floor(bet / 4));
+      for (let k = 0; k < jpCount; k++) {
+        const { index, cents } = jackpotContribution();
+        this.jackpots.add(index, cents);
+      }
+      this.sendWallet(g.accountId);
+      return { type: 'pinball_armed', round: started.round };
+    }
+
+    if (kind === 'pinball_launch') {
+      if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, 'pinball')) {
+        return { type: 'pinball_error', text: '请留在弹珠机前完成发射' };
+      }
+      const power = typeof msg.power === 'number' && Number.isFinite(msg.power) ? msg.power : 0.65;
+      const launched = this.pinball.launchBall(g.accountId, { power, nowMs: Date.now() });
+      if (!launched.ok) {
+        return { type: 'pinball_error', text: launched.error || '请先投币摇出红灯倍率再发射' };
+      }
+      return { type: 'pinball_launched', launch: launched.launch };
     }
 
     if (kind === 'withdraw' || kind === 'deposit_carried' || kind === 'drain_basket') {
@@ -819,6 +910,7 @@ export class CloudArcade {
     const now = Date.now();
     this.derby.tick(now);
     this.monsterDrop.tick(now);
+    this.pinball.tick(now);
     if (this.derbyPoolDirty) {
       this.derbyPoolDirty = false;
       const poolPacket = JSON.stringify({
@@ -856,9 +948,10 @@ export class CloudArcade {
   }
 }
 
-export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, allowDebug = false, requireLogin = false, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, ledgerFile, machineStateDir } = {}) {
+export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, allowDebug = false, requireLogin = false, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, ledgerFile, machineStateDir, publicOrigin } = {}) {
   const arcade = new CloudArcade({ stateFile, allowDebug, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, ledgerFile, machineStateDir });
   const extraOrigins = new Set((process.env.HALL_ORIGINS || '').split(',').filter(Boolean));
+  const loginAttempts = new AttemptGate(10 * 60_000);
 
   const server = http.createServer((req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
@@ -913,7 +1006,8 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
     }
     const origin = req.headers.origin;
     const reqHost = req.headers.host || '';
-    const allowed = new Set(['https://cheyennei.github.io', `http://${reqHost}`, `https://${reqHost}`, ...extraOrigins]);
+    const sameSiteOrigins = publicOrigin ? [publicOrigin] : [`http://${reqHost}`, `https://${reqHost}`];
+    const allowed = new Set(['https://cheyennei.github.io', ...sameSiteOrigins, ...extraOrigins]);
     if (origin && !allowed.has(origin)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -923,6 +1017,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
     const ws = upgradeWebSocket(req, socket, head, { maxMsgSize: 8192 });
     if (!ws) return;
     activeSockets.add(ws);
+    const clientIp = requestClient(req,Boolean(publicOrigin));
 
     let guest = null;
     let joined = false;
@@ -962,6 +1057,13 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
         const prevWs = prev ? prev.ws : null;
         const key = typeof msg.accountKey === 'string' && /^[0-9a-f]{64}$/.test(msg.accountKey) ? msg.accountKey : null;
         try {
+          const loginName = typeof msg.login?.name === 'string' ? msg.login.name.trim().toLowerCase().slice(0,64) : '';
+          const loginKey = clientIp + '/' + loginName;
+          if (msg.login && (!loginAttempts.check(clientIp,16,now) || !loginAttempts.check(loginKey,6,now))) {
+            ws.send(JSON.stringify({ type:'login_error', text:'登录尝试过于频繁，请十分钟后重试。' }));
+            ws.close(1008,'Login throttled');
+            return;
+          }
           const restoring = !msg.login && Object.hasOwn(msg, 'loginSession');
           const accountId = msg.login
             ? await arcade.accounts.authenticate(msg.login.name, msg.login.code)
@@ -973,6 +1075,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
             ws.close(1008, 'Login required');
             return;
           }
+          if (msg.login && accountId) loginAttempts.clear(loginKey);
           const loginSession = restoring ? msg.loginSession
             : msg.login && msg.remember === true ? arcade.accounts.remember(accountId, now) : null;
           guest = arcade.join(token, ws, instance, accountId, key);
@@ -1004,6 +1107,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           chat: arcade.hallChat,
           derby: arcade.derby.publicState(now, guest.accountId),
           monsterDrop: arcade.monsterDrop.publicState(now, guest.accountId),
+          pinball: arcade.pinball.playerState(guest.accountId),
           machines: arcade.unitCache.map(c => ({ i: c.index, meta: { ...c.meta, jp: arcade.jackpots.display() } })),
         }));
         for (let i = 0; i < MACHINE_COUNT; i++) {
@@ -1107,6 +1211,7 @@ if (isMain) {
     host, port, stateFile: path.join(dataDir, 'accounts.json'), requireLogin: true, invites, traySeeds, spinSeeds, reelSeeds, legacySeeds, machineStateDir: dataDir,
     ledgerFile: path.join(dataDir, 'play-ledger.jsonl'),
     allowDebug: process.env.ARCADE_ALLOW_DEBUG === '1',
+    publicOrigin: process.env.ARCADE_PUBLIC_ORIGIN,
   });
   await app.ready;
   const adminSocket = process.env.ARCADE_ADMIN_SOCKET;
@@ -1125,11 +1230,23 @@ if (isMain) {
     });
     fs.chmodSync(adminSocket, 0o600);
   }
+  const adminOrigin = process.env.ARCADE_PUBLIC_ORIGIN;
+  let webAdmin;
+  if (adminOrigin && process.env.ARCADE_ADMIN_PORT) {
+    const credentials = path.join(process.env.CREDENTIALS_DIRECTORY, 'arcade-admin.json');
+    const { user, credential } = JSON.parse(fs.readFileSync(credentials,'utf8'));
+    webAdmin = createAdminServer(app.arcade, { publicOrigin:adminOrigin, user, credential });
+    await new Promise((resolve,reject) => {
+      webAdmin.once('error',reject);
+      webAdmin.listen(Number(process.env.ARCADE_ADMIN_PORT),'127.0.0.1',resolve);
+    });
+  }
   let closing = false;
   const close = () => {
     if (closing) return;
     closing = true;
     admin?.close();
+    webAdmin?.close();
     app.close().catch(error => {
       process.exitCode = 1;
       console.error(error);

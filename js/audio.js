@@ -296,6 +296,19 @@ class ArcadeAudio {
     this.tone(175, 0.14, 'triangle', 0.11, 0, 82);
   }
 
+  /** 打弹珠机弹簧拉杆弹射钢珠声 */
+  playPlungerShoot(power = 0.65) {
+    const startF = 160 + power * 140;
+    this.tone(startF, 0.11, 'sawtooth', 0.08, 0, startF * 2.4);
+    this.tone(920, 0.04, 'triangle', 0.06, 0.02, 1480);
+  }
+
+  /** 钢珠撞击钉板金属圆钉清脆“叮！”声 */
+  playPinballPeg() {
+    const f = 2200 + Math.random() * 680;
+    this.tone(f, 0.036, 'sine', 0.055, 0, f * 1.15);
+  }
+
   playStackAdd(level) {
     const base = 523 * Math.pow(1.14, level);
     this.tone(base, 0.11, 'triangle', 0.11, 0, base * 1.15);

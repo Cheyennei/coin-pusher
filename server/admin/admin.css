@@ -1,7 +1,7 @@
 :root { color-scheme: dark; font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; color: #e6eef0; background: #111a1f; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { width: min(1120px, 100% - 36px); margin: 54px auto; }
+main { width: min(1290px, 100% - 36px); margin: 54px auto; }
 header,.toolbar,.dialog-header { display: flex; align-items: center; gap: 12px; }
 header,.dialog-header { justify-content: space-between; }
 h1,h2,p { margin: 0; }
@@ -23,6 +23,16 @@ td:first-child { width: 30%; }
 td:last-child { text-align: right; }
 .account-label { display: block; font-size: 12px; color: #a8bdc5; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .available { color: #a7e2bf; }
+.machine-analysis { margin-bottom: 22px; }
+.machine-analysis caption { color: #d4ede4; font-weight: 700; padding: 10px 16px; text-align: left; background: #142027; }
+.machine-analysis thead th { font-weight: 600; }
+.machine-analysis tbody th { color: #e6eef0; }
+.machine-analysis td { text-align: right; }
+.machine-analysis th:not(:first-child) { text-align: right; }
+.machine-analysis td:first-of-type { width: auto; }
+.analysis-note { color: #b6cbd0; font-size: 12px; padding: 10px 16px 14px; line-height: 1.6; }
+.machine-analysis [data-net="positive"] td:nth-last-child(-n+2) { color: #a7e2bf; }
+.machine-analysis [data-net="negative"] td:nth-last-child(-n+2) { color: #ffb5a2; }
 button,input,select { min-height: 38px; border: 1px solid #435961; border-radius: 7px; background: #142025; color: inherit; padding: 7px 11px; font: inherit; }
 button { cursor: pointer; }
 button:hover { border-color: #9ad3c5; }

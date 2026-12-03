@@ -220,6 +220,8 @@ test('CloudArcade multiplayer Monster Drop syncs 3x high-stakes drops, enforces 
     const settleMsg = await ws1.nextMsg((m) => m.type === 'drop_settle');
     assert.equal(settleMsg.coinsWon, 300);
     assert.equal(app.arcade.wallet(g1).carried, 370);
+    assert.deepEqual(app.arcade.accounts.state(g1.accountId).machineActivity.drop.totals,
+      { input:30,payout:300,entries:1,redeemed:0 });
     const annMsg = await ws2.nextMsg((m) => m.type === 'cloud_tick' && m.ann?.some((a) => a.unit === 'drop'));
     assert.ok(annMsg);
   } finally {

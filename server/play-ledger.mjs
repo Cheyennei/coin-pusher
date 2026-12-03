@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { activityDay } from './machine-analysis.mjs';
 
-const emptyTotals = () => ({ tray: 0, carried: 0, free: 0, front: 0, side: 0, awarded: 0, spins: 0, collected: 0 });
+const emptyTotals = () => ({ tray: 0, carried: 0, free: 0, front: 0, side: 0, awarded: 0, wins: 0, spins: 0, collected: 0 });
 const PAGE_SIZE = 10;
 const REWARD_PAGE_SIZE = 20;
 
@@ -10,6 +11,7 @@ export class PlayLedger {
   constructor(file, machineCount) {
     this.file = file;
     this.totals = Array.from({ length: machineCount }, emptyTotals);
+    this.dailyTotals = new Map();
     this.sessions = new Map();
     this.byAccount = new Map();
     this.jackpots = undefined;
@@ -32,6 +34,14 @@ export class PlayLedger {
     this.lastAt = Math.max(this.lastAt, at);
     this.jackpots = jackpots;
     const total = this.totals[machine];
+    const day = activityDay(at);
+    const firstDay = activityDay(Date.now()) - 6;
+    let daily;
+    if (day >= firstDay) {
+      if (!this.dailyTotals.has(day)) this.dailyTotals.set(day,this.totals.map(emptyTotals));
+      daily = this.dailyTotals.get(day)[machine];
+      for (const key of this.dailyTotals.keys()) if (key < firstDay) this.dailyTotals.delete(key);
+    }
     for (const event of events) {
       const { type, id, amount } = event;
       if (type === 'begin') {
@@ -50,14 +60,31 @@ export class PlayLedger {
       } else if (type === 'reward' || type === 'bonus') {
         if (type === 'reward') {
           total.awarded += amount;
+          if (daily) daily.awarded += amount;
+          if (amount > 0) {
+            total.wins++;
+            if (daily) daily.wins++;
+            if (play) play.counts.wins++;
+          }
           if (play) play.counts.awarded += amount;
         }
         if (play) play.rewards.push({ at, title: event.title, amount, parts: event.parts });
-      } else {
+      } else if (Object.hasOwn(total,type)) {
         total[type] += amount;
+        if (daily) daily[type] += amount;
         if (play) play.counts[type] += amount;
       }
     }
+  }
+
+  machineTotals(machine, firstDay) {
+    if (firstDay === null) return { ...this.totals[machine] };
+    const totals = emptyTotals();
+    for (const [day, list] of this.dailyTotals) {
+      if (day < firstDay) continue;
+      for (const key of Object.keys(totals)) totals[key] += list[machine][key];
+    }
+    return totals;
   }
 
   record(machine, events, jackpots, at = Date.now()) {

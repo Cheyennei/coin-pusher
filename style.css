@@ -1834,3 +1834,442 @@ body[data-drop="1"] .arcade-chat {
   .drop-deck-row { justify-content: center; }
   .drop-slap-btn { order: -1; width: 100%; min-width: 0; padding: 8px 16px; }
 }
+
+/* Lottery ticket artwork */
+#hall-goto-lottery, #hall-lottery, #hall-scratch {
+  border: 1px solid #ba8e5b;
+  border-radius: 7px;
+  background: #293a35;
+  color: #fff1cd;
+  padding: 4px 8px;
+}
+:is(#hall-goto-lottery, #hall-lottery, #hall-scratch):hover { border-color: #ffe1ac; }
+body[data-lottery="1"] .arcade-chat { visibility: hidden; pointer-events: none; }
+.lottery-hud {
+  position: absolute;
+  right: 12px;
+  bottom: max(88px, calc(env(safe-area-inset-bottom) + 82px));
+  width: min(470px, calc(100% - 24px));
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #fff1db;
+  pointer-events: none;
+}
+.lottery-hud[hidden], .lottery-hud [hidden] { display: none; }
+.lottery-top, .lottery-board {
+  pointer-events: auto;
+  border: 1px solid #a67a60;
+  border-radius: 12px;
+  background: #1b1425f5;
+}
+.lottery-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 7px 12px;
+}
+.lottery-top strong { color: #ffddae; }
+.lottery-top span { margin-left: auto; color: #9cebd0; white-space: nowrap; }
+.lottery-board { max-height: min(48dvh, 360px); padding: 8px 12px; overflow: auto; }
+:is(.lottery-hud,#lottery-dialog) button, .lottery-hud select {
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #a17d75;
+  border-radius: 7px;
+  background: #33263d;
+  color: #fff2df;
+  font: inherit;
+}
+:is(.lottery-hud,#lottery-dialog) button { cursor: pointer; }
+:is(.lottery-hud,#lottery-dialog) button:disabled { opacity: .53; cursor: default; }
+:is(.lottery-hud,#lottery-dialog) :focus-visible { outline: 2px solid #9cebd0; outline-offset: 2px; }
+.lottery-nav, .lottery-payment { display: flex; gap: 8px; align-items: center; }
+.lottery-nav { margin-bottom: 7px; }
+.lottery-hud button[aria-pressed="true"] { border-color: #ffd499; background-color: #574038; }
+.lottery-products { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+.lottery-products button {
+  display: grid;
+  text-align: left;
+  gap: 2px;
+  border-left: 4px solid var(--ticket-accent);
+  font-size: 13px;
+}
+.lottery-products span { color: #efcaa1; font-size: 12px; }
+.lottery-tickets { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow: auto; }
+.lottery-payment { justify-content: space-between; margin-top: 7px; }
+.lottery-hud #lottery-buy { background: #efbe83; color: #271724; border-color: #ffe0ab; font-weight: 800; }
+#lottery-status { color: #deccdf; font-size: 12px; margin: 5px 0 0; }
+#lottery-dialog {
+  box-sizing: border-box;
+  width: min(680px,calc(100% - 14px));
+  max-height: calc(100dvh - 20px);
+  padding: 12px;
+  color: #fff3dc;
+  background: #241a2d;
+  border: 2px solid var(--ticket-accent,#bf997d);
+  border-radius: 14px;
+  overflow: auto;
+}
+#lottery-dialog::backdrop { background: #110b18b9; }
+#lottery-dialog :is(header,footer) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#lottery-dialog h2 { font-size: 19px; margin: 0; }
+#lottery-dialog p { font-size: 13px; color: #ecd7c4; }
+#lottery-dialog footer { margin-top: 10px; }
+#lottery-dialog button { flex: 0 0 auto; }
+.lottery-scratch-area { position: relative; min-height: 240px; color: #241c15; background: #f8efdc; border-radius: 10px; overflow: hidden; }
+.lottery-face { display: grid; gap: 8px; padding: 8px; }
+.lottery-scratch-area canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#lottery-foil { touch-action: none; cursor: crosshair; }
+#lottery-foil.revealed-done, #lottery-shavings { pointer-events: none; }
+@media (max-width: 580px) {
+  .lottery-top { gap: 5px 7px; padding: 5px 7px; font-size: 12px; }
+  .lottery-board { padding: 7px; }
+  .lottery-products button { padding: 5px; font-size: 11px; line-height: 1.2; }
+  .lottery-products span { font-size: 10px; }
+  #lottery-dialog .lottery-face :is(.ttt-layout,.dual-zones) { grid-template-columns: minmax(0,1fr); }
+  #lottery-dialog .lottery-face .prize-cell { padding-inline: 1px; min-width: 0; }
+  #lottery-dialog .lottery-face .num-code { letter-spacing: 0; font-size: 8px; }
+  #lottery-dialog .lottery-face .grid-5col { gap: 4px; }
+}
+#lottery-dialog .zone-box {
+  border: 1.5px solid rgba(155, 125, 75, 0.35);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.65);
+}
+#lottery-dialog .zone-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #6b4f28;
+  text-align: center;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+#lottery-dialog .grid-3x3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+#lottery-dialog .grid-5col { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+#lottery-dialog .grid-4col { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+#lottery-dialog .prize-cell {
+  position: relative;
+  border-radius: 9px;
+  border: 1.5px dashed rgba(140, 115, 75, 0.4);
+  background: #fffcf5;
+  padding: 9px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 66px;
+  transition: transform 0.2s, background 0.2s, box-shadow 0.2s;
+}
+#lottery-dialog .prize-cell .cell-symbol { font-size: 21px; font-weight: 900; line-height: 1.15; color: #2c2013; }
+#lottery-dialog .prize-cell .cell-number { font-size: 20px; font-weight: 900; font-family: "DIN Alternate", "Arial Black", sans-serif; color: #1e293b; }
+#lottery-dialog .prize-cell .cell-amount { font-size: 12.5px; font-weight: 800; color: #8c6527; margin-top: 2px; }
+#lottery-dialog .prize-cell .cell-sub { font-size: 10px; color: #9a876a; }
+#lottery-dialog .cn-cap { display: block; font-size: 9.5px; font-weight: 700; color: #9c7b4c; margin-top: 1px; }
+#lottery-dialog .num-code { display: block; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #64748b; font-family: monospace; margin-top: -2px; }
+#lottery-dialog .joy-single {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px;
+  background: #dc2626; color: #fef08a; font-size: 17px; font-weight: 900;
+}
+#lottery-dialog .joy-double {
+  display: inline-grid; place-items: center; width: 32px; height: 28px; border-radius: 6px;
+  background: linear-gradient(135deg, #b91c1c, #ea580c); border: 1.5px solid #fde047; color: #fffbeb; font-size: 17px; font-weight: 900;
+}
+#lottery-dialog .prize-cell.live-hit,
+#lottery-dialog .pk-row.live-hit,
+#lottery-dialog .win-num-badge.live-hit,
+#lottery-dialog .win-num-pill.live-hit {
+  background: linear-gradient(135deg, #fffbeb, #fde68a);
+  border: 2px solid #ea580c;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+#lottery-dialog .prize-cell.win-cell,
+#lottery-dialog .pk-row.win-cell {
+  background: linear-gradient(135deg, #fff5c0, #ffd54f);
+  border: 2px solid #e65100;
+  box-shadow: 0 0 0 3px rgba(255, 152, 0, 0.25);
+}
+#lottery-dialog .ttt-layout { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; }
+#lottery-dialog .ttt-legend {
+  display: flex; flex-direction: column; justify-content: center; gap: 7px;
+  background: rgba(245, 232, 200, 0.55); border-radius: 10px; padding: 10px; border: 1px solid rgba(160, 120, 50, 0.3);
+}
+#lottery-dialog .legend-row {
+  display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+  padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); font-weight: 700;
+}
+#lottery-dialog .legend-row.win-line { background: #ffe082; color: #b71c1c; border: 1.5px solid #e65100; }
+#lottery-dialog .winning-nums-bar { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; }
+#lottery-dialog .win-num-badge {
+  width: 52px; height: 52px; border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #fff3b0, #f59e0b);
+  border: 2px solid #b45309; display: grid; place-items: center;
+  font-size: 20px; font-weight: 900; color: #451a03;
+}
+#lottery-dialog .win-num-pill {
+  min-width: 58px; height: 34px; padding: 0 12px; border-radius: 999px;
+  background: linear-gradient(135deg, #fef3c7, #f59e0b); border: 2px solid #92400e;
+  display: inline-grid; place-items: center; font-size: 16px; font-weight: 900; color: #451a03;
+}
+#lottery-dialog .dual-zones { display: grid; grid-template-columns: 1.7fr 0.9fr; gap: 12px; }
+#lottery-dialog .bonus-big-spot {
+  height: 100%; min-height: 145px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; background: radial-gradient(circle, #fffbeb, #fef3c7); border: 2px dashed #d97706; border-radius: 10px; padding: 12px;
+}
+#lottery-dialog .pk-list { display: flex; flex-direction: column; gap: 7px; }
+#lottery-dialog .pk-row {
+  display: grid; grid-template-columns: 1fr auto 1fr auto; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px; background: #fffcf5; border: 1.5px dashed rgba(140, 115, 75, 0.4); font-size: 13px; font-weight: 800;
+}
+#lottery-dialog .pk-vs { font-size: 11px; color: #b45309; font-weight: 900; }
+
+/* ==================== 《弹珠欢乐园 / 经典红灯打弹珠机》 ==================== */
+#hall-goto-pinball {
+  margin-left: 4px;
+  border: 1px solid #facc15;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: linear-gradient(180deg, #9a3412, #431407);
+  color: #fef08a;
+  font: 700 11px/1.4 "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+#hall-goto-pinball:hover { border-color: #fef9c3; filter: brightness(1.12); }
+
+#hall-pinball {
+  pointer-events: auto;
+  color: #fffbeb;
+  background: linear-gradient(180deg, #ea580c, #9a3412);
+  border: 1px solid #fde047;
+  border-radius: 7px;
+  padding: 8px 14px;
+  font: 800 13px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(234, 88, 12, 0.48);
+}
+#hall-pinball kbd { font: inherit; }
+
+body[data-pinball="1"] :is(#hall-hud, #cloud-switcher) { visibility: hidden; pointer-events: none; }
+body[data-pinball="1"] .arcade-chat {
+  top: 58px;
+  bottom: auto;
+  right: 14px;
+  z-index: 9;
+}
+
+.pinball-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  color: #fef9c3;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.pinball-hud[hidden] { display: none; }
+.pinball-hud:has(~ .arcade-chat:not([hidden])) .pinball-topbar { margin-right: 90px; }
+
+.pinball-topbar {
+  pointer-events: auto;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(24, 15, 22, 0.92);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.pinball-title-badge {
+  font: 900 15px/1 "Microsoft YaHei", sans-serif;
+  color: #fde047;
+  letter-spacing: 0.04em;
+}
+.pinball-mult-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7f1d1d, #b91c1c);
+  border: 1px solid #fca5a5;
+  color: #fff1f2;
+  font: 900 13px/1.2 monospace, "Microsoft YaHei", sans-serif;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.45);
+}
+.pinball-lights-badge {
+  margin-right: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(254, 240, 138, 0.35);
+  color: #fef08a;
+  font: 700 12px/1.2 "Microsoft YaHei", sans-serif;
+}
+
+.pinball-view {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-block: 6px;
+}
+
+.pinball-deck {
+  pointer-events: auto;
+  flex-shrink: 0;
+  width: min(880px, 100%);
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(28, 16, 26, 0.93), rgba(14, 11, 20, 0.97));
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  box-shadow: 0 -6px 28px rgba(0, 0, 0, 0.65);
+  display: grid;
+  gap: 8px;
+}
+.pinball-power-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pinball-power-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fed7aa;
+}
+.pinball-power-bar {
+  position: relative;
+  flex: 1;
+  height: 20px;
+  border-radius: 999px;
+  background: #18181b;
+  border: 1px solid #52525b;
+  overflow: hidden;
+}
+.pinball-power-bar.charging {
+  border-color: #facc15;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.55);
+}
+.pinball-power-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #22c55e 0%, #eab308 55%, #ef4444 100%);
+  transition: width 0.04s linear;
+}
+.pinball-power-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+.pinball-deck-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.pinball-wallet-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+.pinball-wallet-box b {
+  color: #fde047;
+  font: 900 16px monospace;
+}
+.pinball-bets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pinball-bet-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid #64748b;
+  background: #1e293b;
+  color: #e2e8f0;
+  font: 800 12px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.pinball-bet-btn.active {
+  background: linear-gradient(180deg, #fbbf24, #b45309);
+  border-color: #fef08a;
+  color: #241300;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.5);
+}
+.pinball-bet-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.pinball-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 240px;
+  padding: 9px 22px;
+  border-radius: 999px;
+  border: 2px solid #fde047;
+  background: radial-gradient(circle at 50% 25%, #f59e0b, #d97706 58%, #92400e);
+  color: #fffbeb;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  box-shadow: 0 5px 0 #451a03, 0 8px 22px rgba(245, 158, 11, 0.55);
+  transition: transform 0.06s ease, box-shadow 0.06s ease;
+}
+.pinball-action-btn[data-phase="armed"] {
+  border-color: #fecdd3;
+  background: radial-gradient(circle at 50% 25%, #fb7185, #e11d48 55%, #9f1239);
+  box-shadow: 0 5px 0 #4c0519, 0 8px 24px rgba(225, 29, 72, 0.65);
+}
+.pinball-action-btn[data-phase="flying"] {
+  opacity: 0.72;
+  cursor: wait;
+}
+.pinball-action-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.pinball-action-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #451a03, 0 4px 12px rgba(245, 158, 11, 0.45);
+}
+.pinball-action-main {
+  font: 900 17px/1.15 "Microsoft YaHei", sans-serif;
+  letter-spacing: 0.03em;
+}
+.pinball-action-btn small {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #fef3c7;
+}
+
+.pinball-status {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: #fde68a;
+  min-height: 1.25em;
+}
+
+@media (max-width: 760px) {
+  .pinball-hud { padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+  .pinball-deck { padding: 8px 10px; }
+  .pinball-deck-row { justify-content: center; }
+  .pinball-action-btn { order: -1; width: 100%; min-width: 0; padding: 8px 16px; }
+}

@@ -9,38 +9,47 @@
   <script type="importmap">
 {
   "imports": {
-    "./js/audio.js": "./js/audio.js?v=6693cf01e6",
+    "./js/audio.js": "./js/audio.js?v=98552bd91c",
     "./js/cabinet-art.js": "./js/cabinet-art.js?v=0b81c0897f",
     "./js/cabinet-textures.js": "./js/cabinet-textures.js?v=ec585188f3",
-    "./js/cabinet.js": "./js/cabinet.js?v=f1079b09cd",
-    "./js/config.js": "./js/config.js?v=0f51a21b5e",
+    "./js/cabinet.js": "./js/cabinet.js?v=a201a6b0c4",
+    "./js/config.js": "./js/config.js?v=e5ee125eb2",
     "./js/deck-seed.js": "./js/deck-seed.js?v=aca9e063fd",
     "./js/derby-ui.js": "./js/derby-ui.js?v=8c7976368d",
     "./js/derby-world.js": "./js/derby-world.js?v=d76f2d9da7",
     "./js/drop-ui.js": "./js/drop-ui.js?v=cd8a8ad987",
     "./js/drop-world.js": "./js/drop-world.js?v=bb69151c67",
     "./js/hall-chat.js": "./js/hall-chat.js?v=41d4da7288",
-    "./js/hall-network.js": "./js/hall-network.js?v=3b921be5d1",
-    "./js/hall-world.js": "./js/hall-world.js?v=8f1c686eb2",
-    "./js/hall.js": "./js/hall.js?v=2d348bc689",
+    "./js/hall-network.js": "./js/hall-network.js?v=e30695bd10",
+    "./js/hall-world.js": "./js/hall-world.js?v=a8904a1923",
+    "./js/hall.js": "./js/hall.js?v=d4a95f47e6",
     "./js/horse-derby.js": "./js/horse-derby.js?v=a55c430907",
     "./js/jackpots.js": "./js/jackpots.js?v=de156bedd0",
-    "./js/main.js": "./js/main.js?v=3771cf58bf",
+    "./js/lottery-scratch.js": "./js/lottery-scratch.js?v=2954bd3ae6",
+    "./js/lottery-shavings.js": "./js/lottery-shavings.js?v=c6b4ca608c",
+    "./js/lottery-tickets.js": "./js/lottery-tickets.js?v=dc8632f77c",
+    "./js/lottery-ui.js": "./js/lottery-ui.js?v=27c95b7eb6",
+    "./js/lottery-world.js": "./js/lottery-world.js?v=25785eef39",
+    "./js/lottery.js": "./js/lottery.js?v=747a21e137",
+    "./js/main.js": "./js/main.js?v=495c0a53e0",
     "./js/mesh-batching.js": "./js/mesh-batching.js?v=efe7c6b49a",
     "./js/monster-drop.js": "./js/monster-drop.js?v=fbb050f7b8",
-    "./js/physics.js": "./js/physics.js?v=269abff3ed",
+    "./js/physics.js": "./js/physics.js?v=2d0c4f1934",
+    "./js/pinball-game.js": "./js/pinball-game.js?v=991a6077d0",
+    "./js/pinball-ui.js": "./js/pinball-ui.js?v=25077ad022",
+    "./js/pinball-world.js": "./js/pinball-world.js?v=ce2920b7c8",
     "./js/play-history.js": "./js/play-history.js?v=45d3bd5274",
     "./js/render-quality.js": "./js/render-quality.js?v=8600a1b744",
     "./js/rigid-deck.js": "./js/rigid-deck.js?v=c90bbc5ac0",
     "./js/rule-plates.js": "./js/rule-plates.js?v=3d93758012",
-    "./js/scene.js": "./js/scene.js?v=c6f0de3c67",
+    "./js/scene.js": "./js/scene.js?v=22eae7d55f",
     "./js/screen.js": "./js/screen.js?v=093f389c36",
-    "./js/service-layout.js": "./js/service-layout.js?v=ec1952e45d"
+    "./js/service-layout.js": "./js/service-layout.js?v=0be49684ed"
   }
 }
   </script>
   <!-- import-map:end -->
-  <link rel="stylesheet" href="style.css?v=e7a33ef0ce" />
+  <link rel="stylesheet" href="style.css?v=1a93e9254f" />
 </head>
 <body data-location="hall">
   <div class="app-shell">
@@ -96,7 +105,7 @@
         <div class="canvas-stage" id="canvas-stage">
           <canvas tabindex="-1" id="game-canvas" aria-label="3D 推币机，轻点投币，拖动旋转视角，点击两侧图牌放大"></canvas>
           <div id="hall-hud">
-            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><span class="latency" data-fps>— FPS</span><button type="button" id="hall-goto-derby">🐎 皇家赛马</button><button type="button" id="hall-goto-drop">🔴 幸运落球</button><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button><button type="button" id="hall-logout" hidden>退出登录</button></div></div></header>
+            <header class="hall-heading"><span class="hall-star" aria-hidden="true">✦</span><div><h1>星光游戏厅</h1><div class="hall-connection"><span id="hall-network" role="status">请登录</span><span class="latency" data-latency>延时 —</span><span class="latency" data-fps>— FPS</span><button type="button" id="hall-goto-derby">🐎 皇家赛马</button><button type="button" id="hall-goto-drop">🔴 幸运落球</button><button type="button" id="hall-goto-pinball">🎯 弹珠机</button><button type="button" id="hall-goto-lottery">彩票售卖机</button><button type="button" id="hall-history" hidden>游玩记录</button><button type="button" id="hall-solo" hidden>单人游玩</button><button type="button" id="hall-logout" hidden>退出登录</button></div></div></header>
             <div class="hall-controls"><span>WASD 移动 · 拖动环顾 · ← → 转身</span></div>
             <div class="hall-prompt" aria-live="polite">
               <span id="hall-hint">走近推币机前的座位，按 E 直接坐下</span>
@@ -104,7 +113,10 @@
               <button type="button" id="hall-withdraw" hidden>取币 <kbd>E</kbd></button>
               <button type="button" id="hall-deposit" hidden>投币入卡 <kbd>E</kbd></button>
               <button type="button" id="hall-derby" hidden>🐎 赛马押注 <kbd>E</kbd></button>
+              <button type="button" id="hall-lottery" hidden>票夹 / 批量购票 <kbd>E</kbd></button>
+              <button type="button" id="hall-scratch" hidden>打开票夹刮奖 <kbd>E</kbd></button>
               <button type="button" id="hall-drop" hidden>🔴 幸运落球 <kbd>E</kbd></button>
+              <button type="button" id="hall-pinball" hidden>🎯 打弹珠 <kbd>E</kbd></button>
             </div>
             <div id="hall-pad" aria-label="移动人物">
               <button data-move="ArrowUp" aria-label="前进">↑</button>
@@ -208,6 +220,80 @@
               <p class="drop-status" id="drop-status" role="status"></p>
             </footer>
           </section>
+          <!-- 《弹珠欢乐园 / 经典红灯打弹珠机》机前特写操控台 -->
+          <section class="pinball-hud" id="pinball-hud" hidden aria-label="弹珠欢乐园">
+            <header class="pinball-topbar">
+              <div class="pinball-title-badge">🎯 弹珠欢乐园</div>
+              <span class="pinball-mult-badge" id="pinball-mult-badge">待投币摇倍</span>
+              <span class="pinball-lights-badge" id="pinball-lights-badge">红灯 — / 14 槽</span>
+              <button type="button" class="derby-close-btn" id="pinball-close">离开机台 <kbd>Esc</kbd></button>
+            </header>
+
+            <div class="pinball-view" id="pinball-view" aria-label="弹珠机倾斜钉板实况视窗"></div>
+
+            <footer class="pinball-deck">
+              <div class="pinball-power-wrap">
+                <span class="pinball-power-label">弹簧拉杆蓄力</span>
+                <div class="pinball-power-bar" id="pinball-power-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="pinball-power-fill" id="pinball-power-fill"></div>
+                  <div class="pinball-power-ticks"><span>轻 · 右槽</span><span>中 · 中槽</span><span>重 · 左槽</span></div>
+                </div>
+              </div>
+              <div class="pinball-deck-row">
+                <div class="pinball-wallet-box">
+                  <span>🪙 随身 <b id="pinball-carried">0</b></span>
+                  <div class="pinball-bets" id="pinball-bets" role="group" aria-label="投入币数"></div>
+                </div>
+
+                <button type="button" class="pinball-action-btn" id="pinball-action-btn" data-phase="idle">
+                  <span class="pinball-action-main" id="pinball-action-main">🪙 投 5 币摇倍率</span>
+                  <small id="pinball-action-sub">随机倍率并点亮对应数量红灯 · 空格键</small>
+                </button>
+
+                <button type="button" class="derby-act-btn gold" id="pinball-solo-free" hidden>+100 体验币</button>
+              </div>
+              <p class="pinball-status" id="pinball-status" role="status"></p>
+            </footer>
+          </section>
+          <section class="lottery-hud" id="lottery-hud" aria-label="星光彩票售卖机" hidden>
+            <header class="lottery-top">
+              <strong id="lottery-heading">星光彩票售卖机</strong>
+              <span>随身 <b id="lottery-coins">0</b> 币</span>
+              <button type="button" id="lottery-exit">收起</button>
+            </header>
+            <div class="lottery-board">
+              <div class="lottery-nav">
+                <button type="button" id="lottery-shop" aria-pressed="true">选购</button>
+                <button type="button" id="lottery-pocket" aria-pressed="false">票夹 <b id="lottery-ticket-count">0</b></button>
+              </div>
+              <div id="lottery-products" class="lottery-products" aria-label="票种"></div>
+              <div id="lottery-tickets" class="lottery-tickets" hidden></div>
+              <div id="lottery-payment" class="lottery-payment">
+                <label>张数
+                  <select id="lottery-quantity"></select>
+                </label>
+                <button type="button" id="lottery-buy">投币购票</button>
+              </div>
+              <button type="button" id="lottery-retry" hidden>重试上次操作</button>
+              <p id="lottery-status" role="status">请选择票种。</p>
+            </div>
+          </section>
+          <dialog id="lottery-dialog" aria-labelledby="lottery-ticket-title">
+            <header>
+              <h2 id="lottery-ticket-title"></h2>
+              <button type="button" id="lottery-ticket-close">收起</button>
+            </header>
+            <p id="lottery-rule"></p>
+            <div class="lottery-scratch-area" id="lottery-scratch-area">
+              <div class="lottery-face" id="lottery-face"></div>
+              <canvas id="lottery-foil" aria-label="拖动刮开银膜"></canvas>
+              <canvas id="lottery-shavings" aria-hidden="true"></canvas>
+            </div>
+            <footer>
+              <span id="lottery-result" role="status"></span>
+              <button type="button" id="lottery-quick">全部刮开</button>
+            </footer>
+          </dialog>
           <aside class="arcade-chat" id="arcade-chat" aria-label="联机聊天" hidden>
             <button type="button" id="chat-toggle" aria-expanded="false" aria-controls="chat-panel">
               聊天 <span id="chat-unread" hidden></span>
@@ -236,9 +322,8 @@
             <span class="latency" data-latency>延时 —</span><span class="latency" data-fps>— FPS</span>
           </div>
           <div class="scene-toolbar">
-            <span>上下拖移视野 · 左右拖转角 · 滚轮缩放</span>
-            <button type="button" id="btn-overview">查看整机</button>
-            <button type="button" id="btn-camera">复位视角</button>
+            <span>拖动画面环顾 · ← → 转头</span>
+            <button type="button" id="btn-camera">看向机台</button>
           </div>
           <div id="scene-error" role="alert" hidden></div>
           <div class="toast-layer" id="toast-layer"></div>
@@ -347,7 +432,7 @@
       <label>游戏口令<input name="code" type="password" autocomplete="current-password" maxlength="96" required></label>
       <button type="submit" id="btn-login" disabled>登录游戏厅</button>
       <button type="button" id="btn-legacy-login" hidden>使用此浏览器的旧账户</button>
-      <p class="login-memory">此浏览器会记住登录，连续 30 天未进入后需重新登录。</p>
+      <p class="login-memory">此浏览器会记住登录。连续 30 天未进入或距登录满 60 天后，需要重新登录。</p>
       <p id="login-status" role="status"></p>
     </form>
   </dialog>
@@ -436,6 +521,6 @@
       login.showModal();
     }
   </script>
-  <script type="module" src="js/main.js?v=3771cf58bf"></script>
+  <script type="module" src="js/main.js?v=495c0a53e0"></script>
 </body>
 </html>

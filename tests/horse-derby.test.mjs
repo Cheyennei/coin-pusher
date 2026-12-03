@@ -221,6 +221,8 @@ test('CloudArcade multiplayer derby syncs bets, enforces proximity, grows jackpo
     assert.equal(res2.totalPayout, 0);
     assert.equal(app.arcade.wallet(g1).carried, 70 + expectedPayout);
     assert.equal(app.arcade.wallet(g2).carried, 85);
+    assert.deepEqual(app.arcade.accounts.state(g1.accountId).machineActivity.derby.totals,
+      { input:30,payout:expectedPayout,entries:2,redeemed:0 });
 
     // 大奖触发全厅金色播报
     if (expectedPayout >= 60 || qOdds25 >= 15) {

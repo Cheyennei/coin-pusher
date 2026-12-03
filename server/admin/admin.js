@@ -20,6 +20,10 @@ let selected;
 let saving = false;
 const number = new Intl.NumberFormat('zh-CN');
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const reportTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' });
+const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const signedNumber = new Intl.NumberFormat('zh-CN', { signDisplay: 'exceptZero' });
+let analysisRequest = 0;
 
 async function request(input) {
   const headers = { 'X-Arcade-Admin': '1' };
@@ -29,7 +33,7 @@ async function request(input) {
     options.method = 'POST';
     options.body = JSON.stringify(input);
   }
-  const response = await fetch('/api/accounts', options);
+  const response = await fetch('api/accounts', options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error);
   return data;
@@ -72,6 +76,64 @@ function render() {
   });
   byId('rows').replaceChildren(...rows);
   byId('status').textContent = visible.length ? `共 ${visible.length} 个账户` : '没有符合条件的账户。';
+}
+
+function analysisRow(title, subtitle, values, net, margin) {
+  const row = document.createElement('tr');
+  const name = document.createElement('th');
+  name.scope = 'row';
+  name.textContent = title;
+  if (subtitle) {
+    const label = document.createElement('span');
+    label.className = 'account-label';
+    label.textContent = subtitle;
+    name.append(label);
+  }
+  row.append(name);
+  for (const value of values) {
+    row.insertCell().textContent = typeof value === 'number' ? number.format(value) : value;
+  }
+  row.insertCell().textContent = signedNumber.format(net);
+  row.insertCell().textContent = margin === null ? '—' : percentage.format(margin);
+  row.dataset.net = net > 0 ? 'positive' : net < 0 ? 'negative' : 'even';
+  return row;
+}
+
+async function refreshAnalysis() {
+  const id = ++analysisRequest;
+  const period = byId('analysis-period').value;
+  byId('analysis-refresh').disabled = true;
+  try {
+    const res = await fetch('api/machine-analysis?period=' + period, { headers: { 'X-Arcade-Admin': '1' } });
+    if (!res.ok) throw new Error('读取机台分析失败');
+    const data = await res.json();
+    if (id !== analysisRequest) return;
+    byId('pusher-analysis').replaceChildren(...data.machines.map(machine => analysisRow(
+      machine.id + ' 号机',
+      machine.occupant ? '使用中 · ' + machine.occupant : machine.ready ? '空闲' : '未连接',
+      [number.format(machine.input) + `（随身 ${number.format(machine.carried)}）`,
+        `${number.format(machine.awarded)} / ${number.format(machine.wins)} 次`,
+        machine.front, machine.collected, machine.side, machine.trayBalance],
+      machine.net, machine.margin
+    )));
+    const entryLabel = { derby: '笔押注', drop: '次付费发球', lottery: '张已售' };
+    byId('arcade-analysis').replaceChildren(...data.games.map(game => analysisRow(
+      game.name,
+      game.since ? '开始记录 ' + reportTime.format(game.since) : '暂无交易记录',
+      [game.input, game.payout, `${number.format(game.entries)} ${entryLabel[game.id]}` +
+        (game.id === 'lottery' ? ` · ${number.format(game.redeemed)} 张已兑奖` : '')],
+      game.net, game.margin
+    )));
+    byId('analysis-status').textContent = '更新于 ' + reportTime.format(data.updatedAt) + '（北京时间）';
+  } catch {
+    if (id === analysisRequest) {
+      byId('pusher-analysis').replaceChildren();
+      byId('arcade-analysis').replaceChildren();
+      byId('analysis-status').textContent = '读取失败，请确认后台 SSH 隧道仍在连接。';
+    }
+  } finally {
+    if (id === analysisRequest) byId('analysis-refresh').disabled = false;
+  }
 }
 
 async function refresh(message) {
@@ -165,4 +227,10 @@ byId('create').addEventListener('click', () => open());
 byId('search').addEventListener('input', render);
 byId('filter').addEventListener('change', render);
 byId('refresh').addEventListener('click', () => refresh());
+byId('analysis-period').addEventListener('change', refreshAnalysis);
+byId('analysis-refresh').addEventListener('click', refreshAnalysis);
+setInterval(() => {
+  if (!document.hidden && !dialog.open && !byId('analysis-refresh').disabled) refreshAnalysis();
+}, 15_000);
 refresh();
+refreshAnalysis();
