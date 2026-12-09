@@ -311,6 +311,11 @@ export class HorseDerbyController {
     }
     this.open = Boolean(flag);
     if (this.root) this.root.hidden = !this.open;
+    if (this.hall.network?.cloud) {
+      this.hall.network.send({ type: 'derby_sit', seated: this.open });
+    } else {
+      this.soloEngine.setActiveViewers(this.open ? 1 : 0, Date.now());
+    }
     if (!this.open && this.trendModalOpen) {
       this.setTrendModalOpen(false);
     }
@@ -433,7 +438,10 @@ export class HorseDerbyController {
     if (!this.state || !this.phaseBadgeEl || !this.timerEl) return;
     const { phase, roundId } = this.state;
     this.phaseBadgeEl.dataset.phase = phase;
-    if (phase === 'betting') {
+    if (phase === 'idle') {
+      this.phaseBadgeEl.textContent = `第 #${roundId} 场 · 休眠待机中`;
+      this.timerEl.textContent = '--';
+    } else if (phase === 'betting') {
       this.phaseBadgeEl.textContent = `第 #${roundId} 场 · 开放下注`;
       this.timerEl.textContent = `${sec}s`;
     } else if (phase === 'racing') {
@@ -771,7 +779,10 @@ export class HorseDerbyController {
     if (needModal) {
       const fullTrend = analyzeDerbyTrend(history, this.trendModalLimit);
       if (this.trendModalRoundEl) {
-        const phaseTxt = this.state.phase === 'racing' ? '跑马中' : this.state.phase === 'result' ? '已开奖' : '押注中';
+        const phaseTxt =
+          this.state.phase === 'idle' ? '休眠待机'
+            : this.state.phase === 'racing' ? '跑马中'
+              : this.state.phase === 'result' ? '已开奖' : '押注中';
         this.trendModalRoundEl.textContent = `当前第 #${this.state.roundId} 场 · ${phaseTxt} · 统计近 ${fullTrend.total} 期`;
       }
       if (this.trendModalSummaryEl) {

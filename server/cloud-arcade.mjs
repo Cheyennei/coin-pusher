@@ -67,6 +67,7 @@ class Guest {
     this.seat = null;
     this.playId = null;
     this.watching = null;
+    this.atDerby = false;
     this.accountId = null;
     this.ws = null;
     this.instance = null;
@@ -379,6 +380,14 @@ export class CloudArcade {
     }
   }
 
+  _syncDerbyOccupancy(nowMs = Date.now()) {
+    let count = 0;
+    for (const g of this.guests.values()) {
+      if (g.ws?.readyState === 1 && g.atDerby) count++;
+    }
+    this.derby.setActiveViewers(count, nowMs);
+  }
+
   _saveDerbyHistory() {
     if (!this.derbyHistoryFile) return;
     try {
@@ -688,6 +697,10 @@ export class CloudArcade {
       g.x = x;
       g.z = z;
       g.yaw = yaw;
+      if (g.atDerby && !nearbyService(g.x, g.z, 'derby')) {
+        g.atDerby = false;
+        this._syncDerbyOccupancy(now);
+      }
       this.hallDirty = true;
       return null;
     }
@@ -698,6 +711,10 @@ export class CloudArcade {
       const available = !this.occupantOf(index);
       const near = Math.hypot(g.x - SEAT_X[index], g.z - SEAT_Z) < 620 && g.z > SEAT_Z - 190;
       if (g.seat === null && near && available) {
+        if (g.atDerby) {
+          g.atDerby = false;
+          this._syncDerbyOccupancy();
+        }
         g.playId = this.ledger.begin(g.accountId, index, this.jackpots.snapshot());
         g.seat = index;
         g.watching = index;
@@ -740,9 +757,27 @@ export class CloudArcade {
         return null;
       }
       if (Number.isInteger(unitIdx) && unitIdx >= 0 && unitIdx < MACHINE_COUNT) {
+        if (g.atDerby) {
+          g.atDerby = false;
+          this._syncDerbyOccupancy();
+        }
         g.watching = unitIdx;
         this.requestFullForGuest(g, unitIdx);
         this.hallDirty = true;
+      }
+      return null;
+    }
+
+    if (kind === 'derby_sit') {
+      const seated = Boolean(msg.seated);
+      if (seated) {
+        if (g.seat === null && g.watching === null && nearbyService(g.x, g.z, 'derby')) {
+          g.atDerby = true;
+          this._syncDerbyOccupancy();
+        }
+      } else if (g.atDerby) {
+        g.atDerby = false;
+        this._syncDerbyOccupancy();
       }
       return null;
     }
@@ -1244,6 +1279,10 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
       if (guest) voice.disconnect(guest, ws);
       if (guest && guest.ws === ws) {
         guest.ws = null;
+        if (guest.atDerby) {
+          guest.atDerby = false;
+          arcade._syncDerbyOccupancy();
+        }
         guest.expires = Date.now() + GRACE_MS;
         arcade.hallDirty = true;
       }

@@ -680,7 +680,14 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     ctx.font = 'bold 24px "Microsoft YaHei", sans-serif';
     ctx.fillText(`第 #${roundId} 场 · ${DERBY_SPECIAL_LABELS[special] || '皇家赛马'}`, w / 2, 34);
 
-    if (phase === 'betting') {
+    if (phase === 'idle') {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '900 34px "Microsoft YaHei", sans-serif';
+      ctx.fillText('💤 赛马休眠待机中', w / 2, 102);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 26px "Microsoft YaHei", sans-serif';
+      ctx.fillText('走近坐上赛马座椅 · 自动开启新局', w / 2, 166);
+    } else if (phase === 'betting') {
       ctx.fillStyle = '#86efac';
       ctx.font = '900 32px "Microsoft YaHei", sans-serif';
       ctx.fillText('开放押注中 · 走近按 E 下注', w / 2, 92);
@@ -720,20 +727,20 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
    * @param {number} nowSec 秒级动画时钟
    */
   function update(state, nowSec) {
-    crown.rotation.y = nowSec * 0.85;
-
     const phase = state?.phase || 'betting';
+    crown.rotation.y = nowSec * (phase === 'idle' ? 0.18 : 0.85);
+
     const duration = Math.max(1, state?.durationMs || 12500);
     const elapsed = Math.max(0, state?.liveElapsedMs ?? state?.elapsedMs ?? 0);
 
     // 闸门开合动画
-    const gateOpen = phase === 'betting' ? 0 : Math.min(1, elapsed / 220);
+    const gateOpen = phase === 'betting' || phase === 'idle' ? 0 : Math.min(1, elapsed / 220);
     for (const door of gateDoors) {
       door.rotation.y = -gateOpen * 1.48;
     }
 
     let liveRanks = null;
-    if (phase === 'betting' || !state?.racePlan) {
+    if (phase === 'betting' || phase === 'idle' || !state?.racePlan) {
       // 赛前各马在起跑闸门内蓄势待发（轻微原地踏步点头）
       for (let i = 0; i < 6; i++) {
         const h = horses[i];

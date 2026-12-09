@@ -30,6 +30,7 @@ export const QUINELLA_PAIRS = Object.freeze([
 export const DERBY_CHIPS = Object.freeze([1, 5, 10, 50]);
 export const DERBY_MAX_BET = 500;
 export const DERBY_HISTORY_LIMIT = 30;
+export const DERBY_IDLE_TIMEOUT_MS = 30000;
 
 export const DERBY_TIMING = Object.freeze({
   bettingMs: 18000,
@@ -269,6 +270,7 @@ export class HorseDerbyEngine {
   constructor({
     rng = Math.random,
     timing = DERBY_TIMING,
+    idleTimeoutMs = DERBY_IDLE_TIMEOUT_MS,
     getPlayerAssets = null,
     onRoundChange = null,
     onSettle = null,
@@ -277,6 +279,7 @@ export class HorseDerbyEngine {
   } = {}) {
     this.rng = rng;
     this.timing = { ...DERBY_TIMING, ...timing };
+    this.idleTimeoutMs = Math.max(0, Number(idleTimeoutMs) || 0);
     this.getPlayerAssets = getPlayerAssets;
     this.onRoundChange = onRoundChange;
     this.onSettle = onSettle;
@@ -285,6 +288,8 @@ export class HorseDerbyEngine {
     this.phase = 'betting';
     this.phaseStartedAt = 0;
     this.phaseDurationMs = this.timing.bettingMs;
+    this.activeViewers = 0;
+    this.emptySinceMs = Date.now();
     this.board = null;
     this.racePlan = null;
     this.winner = null; // { first, second, third, quinella }
@@ -532,15 +537,61 @@ export class HorseDerbyEngine {
     this.onRoundChange?.('result', this);
   }
 
+  setActiveViewers(count, nowMs = Date.now()) {
+    const next = Math.max(0, Math.floor(Number(count) || 0));
+    this.activeViewers = next;
+    if (next > 0) {
+      this.emptySinceMs = null;
+      if (this.phase === 'idle') {
+        this.startBettingRound(nowMs);
+      }
+    } else if (this.emptySinceMs === null) {
+      this.emptySinceMs = nowMs;
+    }
+  }
+
+  isIdleExpired(nowMs = Date.now()) {
+    return (
+      this.activeViewers === 0 &&
+      this.emptySinceMs !== null &&
+      nowMs - this.emptySinceMs >= this.idleTimeoutMs
+    );
+  }
+
+  enterIdle(nowMs = Date.now()) {
+    if (this.phase === 'idle') return;
+    this.phase = 'idle';
+    this.phaseStartedAt = nowMs;
+    this.phaseDurationMs = 0;
+    this.racePlan = null;
+    this.winner = null;
+    this.bets.clear();
+    this.poolTotals = { total: 0, win: {}, quinella: {} };
+    this.onRoundChange?.('idle', this);
+  }
+
   tick(nowMs = Date.now()) {
+    if (this.phase === 'idle') return false;
     const elapsed = nowMs - this.phaseStartedAt;
-    if (elapsed < this.phaseDurationMs) return false;
     if (this.phase === 'betting') {
+      // 无人入座满 30 秒且本局无人下注时直接停止休眠；若已有人下注则照常跑完本局
+      if (this.bets.size === 0 && this.isIdleExpired(nowMs)) {
+        this.enterIdle(nowMs);
+        return true;
+      }
+      if (elapsed < this.phaseDurationMs) return false;
       this.startRacing(nowMs);
       return true;
     }
     if (this.phase === 'racing') {
+      // 正在进行的赛马必须完整赛完并派彩，绝不中途截断
+      if (elapsed < this.phaseDurationMs) return false;
       this.finishRaceAndSettle(nowMs);
+      return true;
+    }
+    if (elapsed < this.phaseDurationMs) return false;
+    if (this.isIdleExpired(nowMs)) {
+      this.enterIdle(nowMs);
       return true;
     }
     this.startBettingRound(nowMs);
@@ -551,11 +602,13 @@ export class HorseDerbyEngine {
    * 生成发给客户端的紧凑公开快照（不含其他玩家私密明细；在 racing 阶段才暴露 racePlan，防下注阶段剧透！）
    */
   publicState(nowMs = Date.now(), forPlayerId = null) {
-    const elapsedMs = Math.max(0, Math.min(this.phaseDurationMs, nowMs - this.phaseStartedAt));
-    const remainingMs = Math.max(0, this.phaseDurationMs - elapsedMs);
+    const isIdle = this.phase === 'idle';
+    const elapsedMs = isIdle ? 0 : Math.max(0, Math.min(this.phaseDurationMs, nowMs - this.phaseStartedAt));
+    const remainingMs = isIdle ? 0 : Math.max(0, this.phaseDurationMs - elapsedMs);
     return {
       roundId: this.roundId,
       phase: this.phase,
+      activeViewers: this.activeViewers,
       special: this.board.special,
       elapsedMs: Math.round(elapsedMs),
       durationMs: this.phaseDurationMs,
@@ -567,7 +620,7 @@ export class HorseDerbyEngine {
         win: { ...this.poolTotals.win },
         quinella: { ...this.poolTotals.quinella },
       },
-      racePlan: this.phase === 'betting' ? null : this.racePlan,
+      racePlan: this.phase === 'betting' || isIdle ? null : this.racePlan,
       winner: this.phase === 'result' ? this.winner : null,
       history: this.history,
       ...(forPlayerId !== null ? { mySlip: this.playerSlip(forPlayerId) } : {}),

@@ -210,7 +210,13 @@ export function paintDerbyTrendBoard(ctx, w, h, history = [], meta = {}) {
   ctx.font = '700 22px "Microsoft YaHei", sans-serif';
   const roundLabel = meta.roundId ? `当前第 #${meta.roundId} 场` : '实时同步更新';
   const phaseLabel =
-    meta.phase === 'racing' ? '· 跑马冲刺中' : meta.phase === 'result' ? '· 刚开出新奖' : '· 开放押注中';
+    meta.phase === 'idle'
+      ? '· 休眠待机中'
+      : meta.phase === 'racing'
+        ? '· 跑马冲刺中'
+        : meta.phase === 'result'
+          ? '· 刚开出新奖'
+          : '· 开放押注中';
   ctx.fillText(`${roundLabel} ${phaseLabel}  |  近 ${trend.total} 期分布`, 40, 102);
 
   // 右上角彩票店标志圆章

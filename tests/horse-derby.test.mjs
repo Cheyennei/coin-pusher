@@ -380,3 +380,54 @@ test('CloudArcade persists derby trend history to disk across restarts', async (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('HorseDerbyEngine stops after 30s with no seated players, finishes in-progress race first, and wakes on sit', () => {
+  let t = 100_000;
+  const eng = new HorseDerbyEngine({
+    rng: makeSeededRng(20261209),
+    idleTimeoutMs: 30_000,
+  });
+
+  // 1. 有人入座后正常开跑
+  eng.setActiveViewers(1, t);
+  eng.startBettingRound(t);
+  eng.placeBet('p1', { kind: 'win', target: 1, amount: 10 });
+  t += 18_000;
+  eng.tick(t);
+  assert.equal(eng.phase, 'racing');
+
+  // 2. 正在跑马中途最后一人离座，就算离座超过 30 秒，正在进行的赛马也必须完整跑完结算后才关闭
+  eng.setActiveViewers(0, t + 1000);
+  eng.emptySinceMs = t - 35_000; // 模拟已无人超过 30 秒
+  assert.equal(eng.tick(t + 5000), false);
+  assert.equal(eng.phase, 'racing', '正在进行的赛马绝不能中途强停');
+
+  // 跑完 12.5s 后正常冲线派彩进入 result
+  t += 12_500;
+  assert.equal(eng.tick(t), true);
+  assert.equal(eng.phase, 'result');
+  assert.equal(eng.history.length, 1);
+
+  // result 展示 6s 结束后，因无人满 30 秒，自动关闭进入 idle 休眠
+  t += 6_000;
+  assert.equal(eng.tick(t), true);
+  assert.equal(eng.phase, 'idle');
+  assert.equal(eng.tick(t + 60_000), false, '休眠后不再空转');
+
+  // 3. 新玩家坐上赛马座椅，立刻唤醒进入 betting
+  eng.setActiveViewers(1, t + 61_000);
+  assert.equal(eng.phase, 'betting');
+
+  // 4. 新局开始后马上离座：在 30 秒内会正常开跑并赛完，赛完结果展示结束后因无人已满 30 秒自动关闭休眠
+  const wakeAt = t + 61_000;
+  eng.setActiveViewers(0, wakeAt + 1_000);
+  // 18s 下注结束时无人仅 17s (<30s)，正常开跑
+  eng.tick(wakeAt + 18_000);
+  assert.equal(eng.phase, 'racing');
+  // 12.5s 跑完冲线（此时无人 29.5s），进入 result
+  eng.tick(wakeAt + 30_500);
+  assert.equal(eng.phase, 'result');
+  // 6s 结果展示结束（此时无人 35.5s >= 30s），自动关闭进入 idle
+  assert.equal(eng.tick(wakeAt + 36_500), true);
+  assert.equal(eng.phase, 'idle');
+});
