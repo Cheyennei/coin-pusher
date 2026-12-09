@@ -2,9 +2,11 @@
 export const PUSHER_LAYOUT = {
   machineZ: -930,
   seatZ: 220, // cabinet front (790) + seat clearance (360)
-  count: 3,
-  spacing: 1000,
+  x: Object.freeze([-1000,0,1000,2050,2868]),
+  count: 5,
 };
+export const FOOD_PUSHER_INDEX=3;
+export const isFoodPusher=index=>index>=FOOD_PUSHER_INDEX && index<PUSHER_LAYOUT.count;
 
 export const SERVICE = {
   counter: { x: 3100, z: 1880, yaw: -Math.PI / 2, frontX: -1, frontZ: 0,
@@ -14,6 +16,7 @@ export const SERVICE = {
   derby: { x: 0, z: 3380, reach: 1120 },
   drop: { x: 2360, z: 2860, reach: 940 },
   pinball: { x: 2760, z: 4120, reach: 960 },
+  stack: { x: -3000, z: 590, reach: 1060, face: 410, frontX:1, frontZ:0 },
   lottery: { x: -3000, z: 4180, yaw: Math.PI / 2, frontX: 1, frontZ: 0,
     width: 1145, depth: 686, back: -274, face: 412, reach: 1800 },
 };

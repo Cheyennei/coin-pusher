@@ -24,18 +24,19 @@ import { HorseDerbyEngine, DERBY_MAX_BET, QUINELLA_PAIRS } from '../js/horse-der
 import { MonsterDropEngine, DROP_MULTIPLIERS } from '../js/monster-drop.js';
 import { PinballArcadeEngine, PINBALL_BETS } from '../js/pinball-game.js';
 import { lotteryAction } from '../js/lottery.js';
+import { stackAction } from '../js/stack-game.js';
 import { trackArcadeActivity } from './machine-analysis.mjs';
 import { AttemptGate, requestClient } from './auth-security.mjs';
 import { jackpotContribution } from '../js/jackpots.js';
 import { upgradeWebSocket } from './ws-lite.mjs';
+import { VoiceRelay } from './voice-relay.mjs';
 import { createAdminServer } from './admin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const WORKER_URL = new URL('./machine-worker.mjs', import.meta.url);
 
-const { count: MACHINE_COUNT, spacing: SEAT_SPACING, seatZ: SEAT_Z } = PUSHER_LAYOUT;
-const SEAT_X = Array.from({ length: MACHINE_COUNT }, (_, i) => (i - (MACHINE_COUNT - 1) / 2) * SEAT_SPACING);
+const { count: MACHINE_COUNT, x: SEAT_X, seatZ: SEAT_Z } = PUSHER_LAYOUT;
 const GRACE_MS = 15000;
 const CAPACITY = 48;
 const CHAT_MAX_LENGTH = 240;
@@ -98,6 +99,10 @@ class Guest {
 export class CloudArcade {
   constructor({ stateFile, allowDebug = false, invites = {}, traySeeds = [], spinSeeds = [], reelSeeds = [], legacySeeds = [], ledgerFile, machineStateDir } = {}) {
     this.accounts = new Accounts(stateFile);
+    this.stackDeadlines=new Map();
+    for (const [id,{stackRound}] of this.accounts.records) {
+      if (stackRound && !stackRound.finished) this.stackDeadlines.set(id,stackRound.deadlineAt);
+    }
     this.traySeeds = traySeeds;
     this.spinSeeds = spinSeeds;
     this.reelSeeds = reelSeeds;
@@ -131,15 +136,37 @@ export class CloudArcade {
       ready: false,
     }));
 
-    // 全厅共享《黄金皇家赛马机》权威引擎（0 物理阻塞，多玩家同场买马、动态概率调控）
+    // 全厅共享《黄金皇家赛马机》权威引擎（0 物理阻塞，多玩家同场买马、动态概率调控、30期走势图落盘持久化）
+    this.derbyHistoryFile = machineStateDir ? path.join(machineStateDir, 'derby-history.json') : null;
+    let savedDerbyHistory = null;
+    if (this.derbyHistoryFile && fs.existsSync(this.derbyHistoryFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.derbyHistoryFile, 'utf8'));
+        if (Array.isArray(parsed) && parsed.length > 0) savedDerbyHistory = parsed;
+      } catch (err) {
+        console.error('Unable to read saved derby history:', err);
+      }
+    }
     this.derby = new HorseDerbyEngine({
       getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
       onRoundChange: () => this.broadcastDerbyState(),
       onSettle: (settlement) => this._handleDerbySettle(settlement),
+      initialHistory: savedDerbyHistory,
+      seedHistoryCount: this.derbyHistoryFile && !savedDerbyHistory ? 16 : 0,
     });
+    if (this.derbyHistoryFile && !savedDerbyHistory && this.derby.history.length > 0) {
+      this._saveDerbyHistory();
+    }
 
     // 全厅共享《超级落球大转盘》权威引擎（同步旋转相位、彩金池、D-R-O-P 四灯与 20 球黄金瀑布）
     this.monsterDrop = new MonsterDropEngine({
+      onRelay:(run,owner)=>{
+        for (const guest of this.guests.values()) {
+          if (guest.ws?.readyState===1) guest.ws.send(JSON.stringify({
+            type:'drop_relay',run:{...run,mine:guest.accountId===owner},
+          }));
+        }
+      },
       getPlayerAssets: (accountId) => this._accountTotalAssets(accountId),
       onBallSpawn: (ball, eng) => {
         const packet = JSON.stringify({
@@ -352,7 +379,20 @@ export class CloudArcade {
     }
   }
 
+  _saveDerbyHistory() {
+    if (!this.derbyHistoryFile) return;
+    try {
+      fs.mkdirSync(path.dirname(this.derbyHistoryFile), { recursive: true });
+      const tmp = `${this.derbyHistoryFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.derby.history), 'utf8');
+      fs.renameSync(tmp, this.derbyHistoryFile);
+    } catch (err) {
+      console.error('Unable to persist derby history:', err);
+    }
+  }
+
   _handleDerbySettle({ roundId, winner, payouts }) {
+    this._saveDerbyHistory();
     const ann = [];
     for (const p of payouts) {
       if (p.totalPayout > 0) {
@@ -611,6 +651,18 @@ export class CloudArcade {
     return { type: 'chat_sent', request };
   }
 
+  applyStackAction(id,message,now=Date.now()) {
+    const {next,reply,cost,payout}=stackAction(this.accounts.state(id),message,now);
+    if (!next) return reply;
+    const delta=cost ? {input:cost,entries:1} : {payout};
+    this.accounts.write(id,cost || payout ? trackArcadeActivity(next,{game:'stack',at:now,...delta}) : next);
+    const round=next.stackRound;
+    if (round.finished) this.stackDeadlines.delete(id);
+    else this.stackDeadlines.set(id,round.deadlineAt);
+    if (cost || payout) this.sendWallet(id);
+    return reply;
+  }
+
   handleAction(g, msg) {
     const kind = msg.type;
     if (kind === 'chat_send') return this.sendChat(g, msg);
@@ -776,21 +828,38 @@ export class CloudArcade {
       const atMachine = nearbyService(g.x, g.z, 'lottery');
       const atTable = nearbyScratchTable(g.x, g.z);
       if (g.seat !== null || g.watching !== null || (!atMachine && !atTable) ||
-          (msg.action === 'buy' && !atMachine)) {
+          (['buy','vend','collect'].includes(msg.action) && !atMachine)) {
         return { type: 'lottery_error', text: msg.action === 'buy'
           ? '请走到彩票售卖机前购票。' : '请到彩票机前或刮奖桌旁操作。' };
       }
-      const { next, reply } = lotteryAction(this.accounts.state(g.accountId), msg);
+      const account = this.accounts.state(g.accountId);
+      if (msg.action === 'redeem' && !atMachine && account.lottery?.tickets.some(t => t.id === msg.id && t.stage)) {
+        return { type:'lottery_error', text:'请到彩票机的扫码窗验奖。' };
+      }
+      const { next, reply } = lotteryAction(account, msg);
       if (next) {
         const activity = reply.type === 'lottery_bought'
           ? { game:'lottery', input:reply.cost, entries:reply.quantity }
-          : { game:'lottery', payout:reply.win, redeemed:1 };
-        this.accounts.write(g.accountId, trackArcadeActivity(next,activity));
-        this.sendWallet(g.accountId);
+          : reply.type === 'lottery_redeemed' ? { game:'lottery', payout:reply.win, redeemed:1 } : null;
+        this.accounts.write(g.accountId, activity ? trackArcadeActivity(next,activity) : next);
+        if (activity) this.sendWallet(g.accountId);
       }
-      return reply;
+      return typeof msg.requestId === 'string' ? { ...reply, requestId:msg.requestId.slice(0,32) } : reply;
     }
 
+    if (kind === 'stack_request') {
+      if (msg.action!=='status' && (g.seat!==null || g.watching!==null || !nearbyService(g.x,g.z,'stack'))) {
+        return {type:'stack_state',error:'请到汉堡叠叠乐机前操作。'};
+      }
+      return this.applyStackAction(g.accountId,msg);
+    }
+    if (kind === 'drop_control') {
+      if (g.seat===null && g.watching===null && nearbyService(g.x,g.z,'drop') &&
+          (msg.command==='release' || (msg.command==='steer' && [-1,0,1].includes(msg.lane)))) {
+        this.monsterDrop.controlRelay(g.accountId,msg.id,msg.command,msg.lane);
+      }
+      return null;
+    }
     if (kind === 'drop_ball') {
       if (g.seat !== null || g.watching !== null || !nearbyService(g.x, g.z, 'drop')) {
         return { type: 'drop_error', text: '请走到大厅右侧超级落球大转盘前再拍球发射' };
@@ -802,6 +871,7 @@ export class CloudArcade {
       const now = Date.now();
       // 先探测是否可直接用免费球发射
       const probe = this.monsterDrop.requestDrop(g.accountId, {
+        relay:msg.mode==='relay',
         mult,
         name: g.displayName,
         nowMs: now,
@@ -821,6 +891,7 @@ export class CloudArcade {
       const before = this.accounts.state(g.accountId);
       this.accounts.change(g.accountId, 0, -cost, { game:'drop', input:cost, entries:1, at:now });
       const fired = this.monsterDrop.requestDrop(g.accountId, {
+        relay:msg.mode==='relay',
         mult,
         name: g.displayName,
         nowMs: now,
@@ -911,6 +982,18 @@ export class CloudArcade {
     this.derby.tick(now);
     this.monsterDrop.tick(now);
     this.pinball.tick(now);
+    for (const [id,deadline] of this.stackDeadlines) {
+      if (now<deadline) continue;
+      try {
+        const packet=JSON.stringify(this.applyStackAction(id,{action:'status'},now));
+        for (const guest of this.guests.values()) {
+          if (guest.accountId===id && guest.ws?.readyState===1) guest.ws.send(packet);
+        }
+      } catch (error) {
+        console.error('Unable to settle timed-out stack round:',error);
+        this.stackDeadlines.set(id,now+5000);
+      }
+    }
     if (this.derbyPoolDirty) {
       this.derbyPoolDirty = false;
       const poolPacket = JSON.stringify({
@@ -996,6 +1079,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
   });
 
   const activeSockets = new Set();
+  const voice = new VoiceRelay();
 
   server.on('upgrade', (req, socket, head) => {
     const urlPath = (req.url || '').split('?')[0];
@@ -1014,9 +1098,15 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
       return;
     }
 
-    const ws = upgradeWebSocket(req, socket, head, { maxMsgSize: 8192 });
+    const voiceSocket = new URLSearchParams(req.url.split('?')[1]).get('voice') === '1';
+    const ws = upgradeWebSocket(req, socket, head, { maxMsgSize: voiceSocket ? 256 : 8192 });
     if (!ws) return;
     activeSockets.add(ws);
+    ws.once('close', () => activeSockets.delete(ws));
+    if (voiceSocket) {
+      voice.bind(ws);
+      return;
+    }
     const clientIp = requestClient(req,Boolean(publicOrigin));
 
     let guest = null;
@@ -1090,6 +1180,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           return;
         }
         if (guest === prev && prevWs && prevWs !== ws) {
+          voice.disconnect(guest, prevWs);
           prevWs.close(1001, 'Reconnected');
         }
         joined = true;
@@ -1105,9 +1196,11 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
           allowDebug: arcade.allowDebug,
           players: arcade.hallSnapshot(),
           chat: arcade.hallChat,
+          voice: true,
           derby: arcade.derby.publicState(now, guest.accountId),
           monsterDrop: arcade.monsterDrop.publicState(now, guest.accountId),
           pinball: arcade.pinball.playerState(guest.accountId),
+          stack:{round:arcade.accounts.state(guest.accountId).stackRound ?? null,serverNow:now},
           machines: arcade.unitCache.map(c => ({ i: c.index, meta: { ...c.meta, jp: arcade.jackpots.display() } })),
         }));
         for (let i = 0; i < MACHINE_COUNT; i++) {
@@ -1127,10 +1220,15 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
             const connection = online.ws;
             online.ws = null;
             online.expires = now;
+            voice.disconnect(online, connection);
             connection?.send(JSON.stringify({ type: 'logged_out' }));
             connection?.close(1000, 'Logged out');
           }
           arcade.expire(now);
+          return;
+        }
+        if (msg.type === 'voice_ticket' && Number.isSafeInteger(msg.request)) {
+          ws.send(JSON.stringify(voice.issue(guest, msg.request)));
           return;
         }
         const reply = arcade.handleAction(guest, msg);
@@ -1143,7 +1241,7 @@ export function createCloudServer({ host = '127.0.0.1', port = 8766, stateFile, 
 
     ws.on('close', () => {
       clearTimeout(joinTimeout);
-      activeSockets.delete(ws);
+      if (guest) voice.disconnect(guest, ws);
       if (guest && guest.ws === ws) {
         guest.ws = null;
         guest.expires = Date.now() + GRACE_MS;

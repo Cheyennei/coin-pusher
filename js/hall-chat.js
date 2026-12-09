@@ -31,7 +31,7 @@ export class HallChat {
     this.pointer = new T.Vector2();
     this.canvas = network.hall.game.canvas;
 
-    this.setOpen(!matchMedia('(pointer: coarse), (max-width: 640px)').matches);
+    this.setOpen(false);
     this.toggle.onclick = () => this.setOpen(this.panel.hidden, this.panel.hidden);
     this.channel.onchange = () => this.selectChannel(this.channel.value);
     if (this.danmakuModeButton) {
@@ -40,7 +40,16 @@ export class HallChat {
     if (this.danmakuVisButton) {
       this.danmakuVisButton.onclick = () => this.setDanmakuVisible(!this.danmakuVisible);
     }
-    this.canvas.addEventListener('contextmenu', event => this.pickPlayer(event));
+    let lockedRightClick=false;
+    this.canvas.addEventListener('pointerdown', event => {
+      lockedRightClick=event.button===2 && this.network.hall.mouseLocked;
+      if (lockedRightClick) this.pickPlayer(event);
+    });
+    this.canvas.addEventListener('contextmenu', event => {
+      if (lockedRightClick || this.network.hall.mouseLocked) event.preventDefault();
+      else this.pickPlayer(event);
+      lockedRightClick=false;
+    });
     this.root.addEventListener('focusin', () => this.network.hall.clearInput());
     this.root.addEventListener('keydown', event => {
       event.stopPropagation();
@@ -100,6 +109,7 @@ export class HallChat {
   connect({ token, self, chat }) {
     if (token !== this.session) {
       this.session = token;
+      this.setOpen(false);
       this.channels.clear();
       this.players.clear();
       this.rosterKey = '';
@@ -121,6 +131,7 @@ export class HallChat {
   }
 
   setOpen(open, focus = false) {
+    if (open && focus) this.network.hall.releaseMouseLook();
     this.panel.hidden = !open;
     this.toggle.setAttribute('aria-expanded', String(open));
     if (open) {
@@ -194,7 +205,8 @@ export class HallChat {
     }
     if (bodies.size <= 1) return;
     const rect = this.canvas.getBoundingClientRect();
-    this.pointer.set(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
+    if (hall.mouseLocked) this.pointer.set(0,0);
+    else this.pointer.set(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
     hall.camera.updateMatrixWorld();
     for (const object of bodies.keys()) object.updateWorldMatrix(true, true);
     this.ray.setFromCamera(this.pointer, hall.camera);

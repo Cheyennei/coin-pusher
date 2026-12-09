@@ -29,6 +29,7 @@ export const QUINELLA_PAIRS = Object.freeze([
 
 export const DERBY_CHIPS = Object.freeze([1, 5, 10, 50]);
 export const DERBY_MAX_BET = 500;
+export const DERBY_HISTORY_LIMIT = 30;
 
 export const DERBY_TIMING = Object.freeze({
   bettingMs: 18000,
@@ -271,6 +272,8 @@ export class HorseDerbyEngine {
     getPlayerAssets = null,
     onRoundChange = null,
     onSettle = null,
+    initialHistory = null,
+    seedHistoryCount = 0,
   } = {}) {
     this.rng = rng;
     this.timing = { ...DERBY_TIMING, ...timing };
@@ -284,12 +287,55 @@ export class HorseDerbyEngine {
     this.phaseDurationMs = this.timing.bettingMs;
     this.board = null;
     this.racePlan = null;
-    this.winner = null; // { first, second, quinella }
+    this.winner = null; // { first, second, third, quinella }
     this.bets = new Map(); // playerId -> { total, win: {1..6}, quinella: {'1-2': amt}, name }
     this.poolTotals = { total: 0, win: {}, quinella: {} };
-    this.history = []; // 最近 10 局 [{ roundId, first, second, quinella, winOdds, quinellaOdds, special }]
+    this.history = []; // 最近 30 局 [{ roundId, first, second, third, quinella, winOdds, quinellaOdds, special }]
+
+    if (Array.isArray(initialHistory) && initialHistory.length > 0) {
+      const valid = initialHistory
+        .filter((e) => e && Number.isInteger(e.first) && Number.isInteger(e.second) && e.first >= 1 && e.first <= 6 && e.second >= 1 && e.second <= 6 && e.first !== e.second)
+        .slice(0, DERBY_HISTORY_LIMIT)
+        .map((e, idx) => ({
+          roundId: Number.isInteger(e.roundId) && e.roundId > 0 ? e.roundId : (initialHistory.length - idx),
+          first: e.first,
+          second: e.second,
+          third: Number.isInteger(e.third) && e.third >= 1 && e.third <= 6 ? e.third : null,
+          quinella: e.quinella || normalizeQuinellaKey(e.first, e.second),
+          winOdds: Number(e.winOdds) || 3,
+          quinellaOdds: Number(e.quinellaOdds) || 10,
+          special: e.special === 'double' || e.special === 'dark' ? e.special : 'normal',
+        }));
+      this.history = valid;
+      this.roundId = valid.reduce((maxId, e) => Math.max(maxId, e.roundId), 0);
+    } else if (Number.isInteger(seedHistoryCount) && seedHistoryCount > 0) {
+      this._seedInitialHistory(Math.min(DERBY_HISTORY_LIMIT, seedHistoryCount));
+    }
 
     this.startBettingRound(Date.now());
+  }
+
+  _seedInitialHistory(count) {
+    for (let k = 0; k < count; k++) {
+      this.roundId++;
+      this.board = buildRoundBoard(this.rng);
+      const order = this._drawFinishOrder(null);
+      const [first, second, third] = order;
+      const quinella = normalizeQuinellaKey(first, second);
+      this.history.unshift({
+        roundId: this.roundId,
+        first,
+        second,
+        third,
+        quinella,
+        winOdds: this.board.winOdds[first],
+        quinellaOdds: this.board.quinellaOdds[quinella],
+        special: this.board.special,
+      });
+    }
+    if (this.history.length > DERBY_HISTORY_LIMIT) {
+      this.history.length = DERBY_HISTORY_LIMIT;
+    }
   }
 
   startBettingRound(nowMs = Date.now(), forcedSpecial = null) {
@@ -434,10 +480,11 @@ export class HorseDerbyEngine {
     this.phaseStartedAt = nowMs;
     this.phaseDurationMs = this.timing.racingMs;
     this.racePlan = buildRacePlan(finishOrder, this.rng);
-    const [first, second] = finishOrder;
+    const [first, second, third] = finishOrder;
     this.winner = {
       first,
       second,
+      third,
       quinella: normalizeQuinellaKey(first, second),
     };
     this.onRoundChange?.('racing', this);
@@ -448,18 +495,19 @@ export class HorseDerbyEngine {
     this.phaseStartedAt = nowMs;
     this.phaseDurationMs = this.timing.resultMs;
 
-    const { first, second, quinella } = this.winner;
+    const { first, second, third, quinella } = this.winner;
     const entry = {
       roundId: this.roundId,
       first,
       second,
+      third: third ?? null,
       quinella,
       winOdds: this.board.winOdds[first],
       quinellaOdds: this.board.quinellaOdds[quinella],
       special: this.board.special,
     };
     this.history.unshift(entry);
-    if (this.history.length > 10) this.history.pop();
+    if (this.history.length > DERBY_HISTORY_LIMIT) this.history.pop();
 
     const payouts = [];
     for (const [playerId, slip] of this.bets.entries()) {

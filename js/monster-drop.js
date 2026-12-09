@@ -12,6 +12,7 @@
  */
 
 import { wealthOddsMultiplier } from './jackpots.js';
+import { RELAY, createRelay, judgeGates, relayPosition, releaseAt } from './drop-relay.js';
 
 export const DROP_BASE_COST = 10;
 export const DROP_MULTIPLIERS = Object.freeze([1, 3, 10]);
@@ -31,6 +32,7 @@ export const DROP_GEOM = Object.freeze({
   bounce2Ms: 220,
   sinkMs: 160,
   totalMs: 1310,
+  faceHeight: 2,
 });
 
 /**
@@ -98,6 +100,10 @@ export function sectorPositionAt(sectorIndex, wheelAngle) {
   };
 }
 
+export function dropMouthRadius(sector) {
+  return DROP_GEOM.ballRadius * (1.1 + (sector.holeScale - .68) * .8);
+}
+
 function rollMysteryCoins(rng) {
   const sum = MYSTERY_TABLE.reduce((acc, it) => acc + it.weight, 0);
   let r = rng() * sum;
@@ -121,13 +127,15 @@ export function resolveDropOutcome({
 }) {
   if (isFrenzy) {
     const targetSector = FRENZY_SECTOR_POOL[Math.floor(rng() * FRENZY_SECTOR_POOL.length)];
+    const startX = (rng() - 0.5) * 132;
+    const startZ = -137 + (rng() - 0.5) * 26;
     return {
       targetSector,
       rimDeflected: false,
-      startX: (rng() - 0.5) * 185,
-      startZ: (rng() - 0.5) * 150,
-      hitX: (rng() - 0.5) * 200,
-      hitZ: (rng() - 0.5) * 200,
+      startX,
+      startZ,
+      hitX: startX + (rng() - 0.5) * 90,
+      hitZ: startZ - 27 + (rng() - 0.5) * 34,
     };
   }
 
@@ -176,14 +184,9 @@ export function sampleBallPose(ball, epochMs, nowMs) {
   if (elapsed < 0) return { visible: false };
   if (elapsed >= DROP_GEOM.totalMs) return { visible: false, done: true };
 
-  const { wheelY, clawY, ballRadius, fallMs, bounce1Ms, bounce2Ms, sinkMs } = DROP_GEOM;
-  const surfaceY = wheelY + ballRadius + 4;
-
-  const tBounce1End = ball.spawnAt + fallMs + bounce1Ms;
-  const tLock = tBounce1End + bounce2Ms;
-  const posAtLock = sectorPositionAt(ball.targetSector, wheelAngleAt(epochMs, tLock));
-  const midX = (ball.hitX + posAtLock.x) * 0.5;
-  const midZ = (ball.hitZ + posAtLock.z) * 0.5;
+  const { wheelY, ballRadius, faceHeight, fallMs, bounce1Ms, bounce2Ms, sinkMs } = DROP_GEOM;
+  const clawY = ball.startY ?? DROP_GEOM.clawY;
+  const surfaceY = wheelY + faceHeight + ballRadius;
 
   if (elapsed < fallMs) {
     const u = elapsed / fallMs;
@@ -193,31 +196,36 @@ export function sampleBallPose(ball, epochMs, nowMs) {
     return { visible: true, phase: 'fall', x, y, z };
   }
 
-  const e1 = elapsed - fallMs;
-  if (e1 < bounce1Ms) {
-    const u = e1 / bounce1Ms;
-    const x = ball.hitX + (midX - ball.hitX) * u;
-    const z = ball.hitZ + (midZ - ball.hitZ) * u;
-    const arc = 4 * u * (1 - u);
-    const bounceH = ball.rimDeflected ? 195 : 150; // 砸在厚胶圈弹开时弹得更高更惊险！
-    const y = surfaceY + arc * bounceH;
-    return { visible: true, phase: 'bounce1', x, y, z };
+  const rebound = elapsed - fallMs;
+  const captureAt = bounce1Ms + bounce2Ms;
+  if (rebound < captureAt) {
+    const first = rebound < bounce1Ms;
+    const lowHopMs = bounce2Ms - 65;
+    const local = first ? rebound : rebound - bounce1Ms;
+    const hopMs = first ? bounce1Ms : lowHopMs;
+    const progress = Math.min(1, local / hopMs);
+    const isRolling = !first && local >= lowHopMs;
+    const t = rebound / captureAt;
+    const startAngle = Math.atan2(ball.hitX, ball.hitZ);
+    const catchAngle = wheelAngleAt(epochMs, ball.spawnAt + fallMs + captureAt) + ball.targetSector * SECTOR_STEP;
+    const travel = wrapAngle(catchAngle - startAngle + Math.PI) - Math.PI;
+    // Join the hole with the wheel's tangential speed to avoid a sideways snap at capture.
+    const carry = t * t * (t - 1) * DROP_GEOM.wheelOmega * captureAt / 1000;
+    const angle = startAngle + travel * t * (2 - t) + carry;
+    const startRadius = Math.hypot(ball.hitX, ball.hitZ);
+    const radius = DROP_GEOM.holeRadius + (startRadius - DROP_GEOM.holeRadius) * (1 - t) ** 2 -
+      Math.sin(Math.PI * t) ** 2 * (ball.rimDeflected ? 8 : 13);
+    const restitution = first ? (ball.rimDeflected ? 1.12 : .92) : 1;
+    const height = (clawY - surfaceY) * (hopMs / fallMs) ** 2 / 4 * restitution;
+    const y = surfaceY + 4 * progress * (1 - progress) * height;
+    const squash = Math.sin(Math.PI * Math.min(local, 44) / 44) * (first ? .085 : .035);
+    return { visible: true, phase: isRolling ? 'roll' : first ? 'bounce1' : 'bounce2',
+      x: Math.sin(angle) * radius, y, z: Math.cos(angle) * radius, squash };
   }
 
-  const e2 = e1 - bounce1Ms;
-  if (e2 < bounce2Ms) {
-    const u = e2 / bounce2Ms;
-    const x = midX + (posAtLock.x - midX) * u;
-    const z = midZ + (posAtLock.z - midZ) * u;
-    const arc = 4 * u * (1 - u);
-    const y = surfaceY + arc * 50 - u * 8;
-    return { visible: true, phase: 'bounce2', x, y, z };
-  }
-
-  const e3 = e2 - bounce2Ms;
-  const u = Math.min(1, e3 / sinkMs);
+  const u = (rebound - captureAt) / sinkMs;
   const liveHole = sectorPositionAt(ball.targetSector, wheelAngleAt(epochMs, nowMs));
-  const y = surfaceY - 8 - u * u * 78;
+  const y = surfaceY - (u * .14 + u * u * .86) * 77;
   return { visible: true, phase: 'sink', x: liveHole.x, y, z: liveHole.z };
 }
 
@@ -231,6 +239,7 @@ export class MonsterDropEngine {
     getPlayerAssets = null,
     onBallSpawn = null,
     onBallSettle = null,
+    onRelay = null,
     onStateChange = null,
   } = {}) {
     this.rng = rng;
@@ -238,6 +247,8 @@ export class MonsterDropEngine {
     this.getPlayerAssets = getPlayerAssets;
     this.onBallSpawn = onBallSpawn;
     this.onBallSettle = onBallSettle;
+    this.onRelay = onRelay;
+    this.relays = new Map();
     this.onStateChange = onStateChange;
 
     this.nextBallId = 1;
@@ -258,7 +269,7 @@ export class MonsterDropEngine {
     return this.freeBalls.get(playerId) || 0;
   }
 
-  requestDrop(playerId, { mult = 1, name = '', nowMs = Date.now(), funded = false } = {}) {
+  requestDrop(playerId, { mult = 1, name = '', nowMs = Date.now(), funded = false, relay = false } = {}) {
     if (!DROP_MULTIPLIERS.includes(mult)) {
       return { ok: false, error: '无效的落球倍率档位' };
     }
@@ -266,13 +277,14 @@ export class MonsterDropEngine {
     if (nowMs - prevAt < 160) {
       return { ok: false, error: '放球太快啦，请看准金孔再拍！' };
     }
-    if (this.activeBalls.length >= 36) {
+    if (this.relays.has(playerId)) return {ok:false,error:'这颗球还在轨道中'};
+    if (this.activeBalls.length + this.relays.size >= 36) {
       return { ok: false, error: '机舱内球雨正满，请稍等片刻' };
     }
 
     let usedFree = false;
     const freeLeft = this.playerFreeBalls(playerId);
-    const cost = DROP_BASE_COST * mult;
+    const cost = (relay ? RELAY.cost : DROP_BASE_COST) * mult;
     if (freeLeft > 0) {
       this.freeBalls.set(playerId, freeLeft - 1);
       usedFree = true;
@@ -286,6 +298,13 @@ export class MonsterDropEngine {
       this.jackpotCents = Math.min(999900, this.jackpotCents + Math.round(cost * 18));
     }
 
+    if (relay) {
+      const run=createRelay(this.nextBallId++,nowMs,this.rng);
+      const entry={run,name,mult:usedFree ? 1 : mult};
+      this.relays.set(playerId,entry);
+      this.onRelay?.(run,playerId);
+      return {ok:true,usedFree,cost:usedFree ? 0 : cost,freeBalls:this.playerFreeBalls(playerId),relayId:run.id};
+    }
     const ball = this._spawnSingleBall({
       playerId,
       name,
@@ -304,12 +323,42 @@ export class MonsterDropEngine {
     };
   }
 
-  _spawnSingleBall({ playerId, name, mult, isFrenzy, isGold, nowMs }) {
+  controlRelay(playerId,id,command,lane,now=Date.now()) {
+    const entry=this.relays.get(playerId);
+    if (!entry || entry.run.id!==id) return false;
+    const {run}=entry;
+    const changed=judgeGates(run,now);
+    if (now>=releaseAt(run) || (command==='release' && now>=run.start+RELAY.finish)) {
+      this.finishRelay(playerId,entry,Math.min(now,releaseAt(run)));
+      return true;
+    }
+    if (command==='steer' && [-1,0,1].includes(lane) && run.results.length<3 &&
+        lane!==run.lane && (entry.lastSteer===undefined || now-entry.lastSteer>=55)) {
+      entry.lastSteer=now;
+      run.from=relayPosition(run,now).lane;
+      run.lane=lane;
+      run.moved=now;
+      this.onRelay?.(run,playerId);
+      return true;
+    }
+    if (changed) this.onRelay?.(run,playerId);
+    return false;
+  }
+
+  finishRelay(playerId,{run,name,mult},nowMs) {
+    this.relays.delete(playerId);
+    this.onRelay?.({id:run.id,done:true},playerId);
+    this._spawnSingleBall({playerId,name,mult,isFrenzy:false,isGold:false,nowMs,run});
+  }
+
+  _spawnSingleBall({ playerId, name, mult, isFrenzy, isGold, nowMs, run }) {
     const releaseWheelAngle = wheelAngleAt(this.epochMs, nowMs);
+    const guide=run && relayPosition(run,nowMs);
+    const launchAngle=guide ? Math.atan2(guide.x,guide.z) : 0;
     const assets = typeof this.getPlayerAssets === 'function' ? this.getPlayerAssets(playerId) : null;
     const wealthMult = wealthOddsMultiplier(assets);
     const outcome = resolveDropOutcome({
-      releaseWheelAngle,
+      releaseWheelAngle:releaseWheelAngle-launchAngle,
       rng: this.rng,
       wealthMult,
       isFrenzy,
@@ -332,6 +381,15 @@ export class MonsterDropEngine {
       hitZ: Math.round(outcome.hitZ * 10) / 10,
     };
 
+    if (guide) {
+      ball.startX=guide.x;
+      ball.startZ=guide.z;
+      ball.startY=guide.y;
+      const x=outcome.hitX, z=outcome.hitZ;
+      ball.hitX=x*Math.cos(launchAngle)+z*Math.sin(launchAngle);
+      ball.hitZ=z*Math.cos(launchAngle)-x*Math.sin(launchAngle);
+      ball.gatesHit=run.results.filter(Boolean).length;
+    }
     this.activeBalls.push(ball);
     this.onBallSpawn?.(this.publicBall(ball), this);
     return ball;
@@ -356,6 +414,7 @@ export class MonsterDropEngine {
       targetSector: b.targetSector,
       startX: b.startX,
       startZ: b.startZ,
+      startY: b.startY,
       hitX: b.hitX,
       hitZ: b.hitZ,
       isGold: b.isGold,
@@ -366,9 +425,15 @@ export class MonsterDropEngine {
 
   tick(nowMs = Date.now()) {
     let dirty = false;
+    for (const [owner,entry] of this.relays) {
+      const changed=judgeGates(entry.run,nowMs);
+      const end=releaseAt(entry.run);
+      if (nowMs>=end) { this.finishRelay(owner,entry,end); dirty=true; }
+      else if (changed) this.onRelay?.(entry.run,owner);
+    }
 
     while (this.pendingSpawns.length > 0 && this.pendingSpawns[0].dueAt <= nowMs) {
-      if (this.activeBalls.length >= 36) break;
+      if (this.activeBalls.length + this.relays.size >= 36) break;
       const item = this.pendingSpawns.shift();
       this._spawnSingleBall({
         playerId: item.playerId,
@@ -452,6 +517,8 @@ export class MonsterDropEngine {
       }
     }
 
+    const gatePrize=(RELAY.prizes[ball.gatesHit] ?? 0)*mult;
+    coinsWon+=gatePrize;
     if (coinsWon >= 80 || sector.type === 'jackpot' || sector.type === 'monster' || dropBonusFrenzy > 0) {
       this.recentWins.unshift({
         id: ball.id,
@@ -467,6 +534,8 @@ export class MonsterDropEngine {
       playerId: ball.playerId,
       name: ball.name,
       sectorIndex: ball.targetSector,
+      gatesHit:ball.gatesHit,
+      gatePrize,
       kind,
       rimDeflected: ball.rimDeflected,
       letterLost,
@@ -488,6 +557,7 @@ export class MonsterDropEngine {
       litLetters: [...this.litLetters],
       pendingFrenzy: this.pendingSpawns.length,
       balls: this.activeBalls.map((b) => this.publicBall(b)),
+      relays:[...this.relays].map(([owner,{run}])=>({...run,results:run.results.slice(),mine:owner===forPlayerId})),
       recentWins: this.recentWins,
       ...(forPlayerId !== null ? { freeBalls: this.playerFreeBalls(forPlayerId) } : {}),
     };

@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   DERBY_HORSES,
   QUINELLA_PAIRS,
   DERBY_MAX_BET,
+  DERBY_HISTORY_LIMIT,
   buildRoundBoard,
   buildRacePlan,
   sampleDerbyRace,
   calculateBetPayout,
   HorseDerbyEngine,
 } from '../js/horse-derby.js';
+import { analyzeDerbyTrend, paintDerbyTrendBoard } from '../js/derby-trend.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
 
 function makeSeededRng(seed = 1234567) {
@@ -271,7 +276,107 @@ test('makeHorseDerbyTable builds 3D meshes and animates betting, racing, and res
     eng.finishRaceAndSettle(Date.now());
     const finish = table.update(eng.publicState(Date.now()), 4.0);
     assert.deepEqual(finish.slice(0, 2).map(horse => horse.id), [4, 1]);
+    assert.ok(table.trendStand);
+    assert.equal(table.trendHitTargets.length, 2);
+    assert.ok(table.trendObstacle && table.trendObstacle.w > 0);
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test('analyzeDerbyTrend computes misses, streaks, hot/cold horses, quinellas, and paints board cleanly', () => {
+  // 最新在前：第5期 #2冠#5亚, 第4期 #1冠#2亚, 第3期 #1冠#4亚, 第2期 #6冠#1亚, 第1期 #2冠#3亚
+  const history = [
+    { roundId: 5, first: 2, second: 5, third: 1, quinella: '2-5', winOdds: 4.2, quinellaOdds: 15, special: 'normal' },
+    { roundId: 4, first: 1, second: 2, third: 3, quinella: '1-2', winOdds: 3.1, quinellaOdds: 8.5, special: 'double' },
+    { roundId: 3, first: 1, second: 4, third: 6, quinella: '1-4', winOdds: 2.8, quinellaOdds: 11, special: 'normal' },
+    { roundId: 2, first: 6, second: 1, third: 5, quinella: '1-6', winOdds: 12, quinellaOdds: 26, special: 'dark' },
+    { roundId: 1, first: 2, second: 3, third: 4, quinella: '2-3', winOdds: 4.5, quinellaOdds: 14, special: 'normal' },
+  ];
+
+  const trend = analyzeDerbyTrend(history, 30);
+  assert.equal(trend.total, 5);
+  // 彩票店走势顺序：由旧到新（#1 在首行，#5 在末行）
+  assert.deepEqual(trend.rows.map((r) => r.roundId), [1, 2, 3, 4, 5]);
+  assert.equal(trend.rows[0].sum, 5);   // 2 + 3
+  assert.equal(trend.rows[0].span, 1);  // |2 - 3|
+  assert.equal(trend.rows[0].parity, '双');
+  assert.equal(trend.rows[0].size, '小');
+  assert.equal(trend.rows[3].isRepeat, true); // #4 与 #3 均为 1 号连庄
+
+  // 1 号：赢 2 次（第3、4期），当前遗漏 1（第5期），最大遗漏 2（第1、2期），最大连出 2
+  const st1 = trend.horseStats[0];
+  assert.equal(st1.wins, 2);
+  assert.equal(st1.currentMiss, 1);
+  assert.equal(st1.maxMiss, 2);
+  assert.equal(st1.maxStreak, 2);
+
+  // 2 号：赢 2 次（第1、5期），当前遗漏 0，最大遗漏 3（第2、3、4期）
+  const st2 = trend.horseStats[1];
+  assert.equal(st2.wins, 2);
+  assert.equal(st2.currentMiss, 0);
+  assert.equal(st2.maxMiss, 3);
+
+  // 3/4/5 号全程未夺冠，当前遗漏均为 5
+  assert.equal(trend.horseStats[2].currentMiss, 5);
+  assert.equal(trend.hotHorse.id, 2); // 1 号与 2 号同为 2 冠，2 号最近刚出排最热
+  assert.equal(trend.coldHorse.currentMiss, 5);
+  assert.equal(trend.doubleCount, 1);
+  assert.equal(trend.darkCount, 1);
+
+  // seedHistoryCount 与 initialHistory 校验
+  const seeded = new HorseDerbyEngine({ rng: makeSeededRng(20261209), seedHistoryCount: 16 });
+  assert.equal(seeded.history.length, 16);
+  assert.equal(seeded.roundId, 17);
+  const restored = new HorseDerbyEngine({ rng: makeSeededRng(1), initialHistory: seeded.history });
+  assert.equal(restored.history.length, 16);
+  assert.equal(restored.roundId, 17);
+
+  // 超过 DERBY_HISTORY_LIMIT 时自动截断到 30 期
+  for (let i = 0; i < 20; i++) {
+    restored.startRacing(Date.now());
+    restored.finishRaceAndSettle(Date.now());
+    restored.startBettingRound(Date.now());
+  }
+  assert.equal(restored.history.length, DERBY_HISTORY_LIMIT);
+
+  // Canvas 走势图绘制冒烟
+  const calls = [];
+  const fakeCtx = new Proxy({}, {
+    get: (_t, prop) => {
+      if (prop === 'createLinearGradient') return () => ({ addColorStop() {} });
+      return (...args) => { calls.push([prop, args]); };
+    },
+  });
+  paintDerbyTrendBoard(fakeCtx, 1024, 1120, restored.history, { roundId: restored.roundId, phase: 'betting' });
+  assert.ok(calls.length > 100);
+});
+
+test('CloudArcade persists derby trend history to disk across restarts', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'derby-trend-persist-'));
+  let app1, app2;
+  try {
+    app1 = createCloudServer({ machineStateDir: dir, stateFile: path.join(dir, 'accounts.json') });
+    await app1.ready;
+    assert.equal(app1.arcade.derby.history.length, 16);
+    const roundBefore = app1.arcade.derby.roundId;
+
+    app1.arcade.derby.startRacing(Date.now(), [6, 3]);
+    app1.arcade.derby.finishRaceAndSettle(Date.now());
+    assert.equal(app1.arcade.derby.history[0].roundId, roundBefore);
+    assert.equal(app1.arcade.derby.history[0].quinella, '3-6');
+    await app1.close();
+    app1 = null;
+
+    app2 = createCloudServer({ machineStateDir: dir, stateFile: path.join(dir, 'accounts.json') });
+    await app2.ready;
+    assert.equal(app2.arcade.derby.history.length, 17);
+    assert.equal(app2.arcade.derby.history[0].roundId, roundBefore);
+    assert.equal(app2.arcade.derby.history[0].quinella, '3-6');
+    assert.equal(app2.arcade.derby.roundId, roundBefore + 1);
+  } finally {
+    if (app1) await app1.close();
+    if (app2) await app2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

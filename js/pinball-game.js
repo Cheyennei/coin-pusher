@@ -39,6 +39,7 @@ export const PINBALL_BOARD = Object.freeze({
   archRadius: 182,      // 顶弧半径，最高点 y = 494
   slotTopY: 96,         // 14 槽金属隔片顶部高度
   slotFloorY: 22,       // 槽底承接高度
+  launchY: 44,
   ballRadius: 7.8,
   pegRadius: 4.8,
   gravity: 820,
@@ -152,7 +153,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
 
   // 起点位于右侧弹簧拉杆顶端
   let x = laneCenterX;
-  let y = 44;
+  let y = PINBALL_BOARD.launchY;
   let vx = (rng() - 0.5) * 10;
   // 力度决定冲上顶拱后的初速：轻拉落右半区、中拉落中区、重拉绕满顶弧落左半区！
   let vy = 725 + clampedPower * 285 + (rng() - 0.5) * 44;
@@ -160,6 +161,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
 
   const path = [[Math.round(x * 10) / 10, Math.round(y * 10) / 10]];
   const pegHitsMs = [];
+  const pegStrengths = [];
   let lastPegSoundMs = -100;
 
   const dt = 1 / 120;
@@ -207,7 +209,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
     }
 
     // 判定钢珠是否已经冲出右侧发射滑道进入左侧主钉板区
-    if (!exitedLane && (x < playRightWall - 4 || (y > laneTopY + 24 && vx < -25))) {
+    if (!exitedLane && x <= playRightWall - ballRadius) {
       exitedLane = true;
     }
 
@@ -217,7 +219,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
         x = playRightWall + ballRadius;
         if (vx < 0) vx = -vx * 0.35;
       }
-    } else if (exitedLane && y < laneTopY + 10) {
+    } else if (exitedLane && y < laneTopY) {
       if (x > playRightWall - ballRadius) {
         x = playRightWall - ballRadius;
         if (vx > 0) vx = -vx * 0.62;
@@ -248,6 +250,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
             if (nowMs - lastPegSoundMs >= 42) {
               lastPegSoundMs = nowMs;
               pegHitsMs.push(nowMs);
+              pegStrengths.push(Math.min(1, -vn / 540));
             }
           }
         }
@@ -292,8 +295,6 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
     if (exitedLane && y <= slotFloorY + ballRadius) {
       y = slotFloorY + ballRadius;
       if (Math.abs(vy) < 65) {
-        const slot = slotIndexForX(x);
-        x = slotCenterX(slot);
         path.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
         settled = true;
         break;
@@ -305,7 +306,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
 
     // 如果发力太轻导致没出滑道就掉回滑道底部，自动给一个补推使其飞出顶弧，永不卡死！
     if (!exitedLane && y <= 46 && vy < 0) {
-      y = 46;
+      y = PINBALL_BOARD.launchY + 2;
       vy = 940;
     }
 
@@ -316,14 +317,20 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
   }
 
   const landingSlot = slotIndexForX(x);
-  if (!settled) {
-    path.push([Math.round(slotCenterX(landingSlot) * 10) / 10, Math.round((slotFloorY + ballRadius) * 10) / 10]);
+  const center = slotCenterX(landingSlot);
+  // The last few millimetres roll to the centre of the slot rather than snap to it.
+  for (let frame = 1; frame <= 5; frame++) {
+    const remaining = (1 - frame / 5) ** 2;
+    const endX = center + (x - center) * remaining;
+    const endY = slotFloorY + ballRadius + (settled ? 0 : (y - slotFloorY - ballRadius) * remaining);
+    path.push([Math.round(endX * 10) / 10, Math.round(endY * 10) / 10]);
   }
 
   return {
     landingSlot,
     path,
     pegHitsMs,
+    pegStrengths,
     durationMs: Math.round((path.length - 1) * (1000 / 60)),
   };
 }
@@ -332,7 +339,7 @@ export function simulatePinballShot({ power = 0.65, seed = 1 } = {}) {
  * 给定轨迹 path 和已过去毫秒数 elapsedMs，60FPS 平滑插值钢珠 2D 坐标
  */
 export function samplePinballPath(path, elapsedMs) {
-  if (!Array.isArray(path) || path.length === 0) return { x: PINBALL_BOARD.laneCenterX, y: 44, done: true };
+  if (!Array.isArray(path) || path.length === 0) return { x: PINBALL_BOARD.laneCenterX, y: PINBALL_BOARD.launchY, done: true };
   const frameF = Math.max(0, elapsedMs / (1000 / 60));
   const idx = Math.floor(frameF);
   if (idx >= path.length - 1) {

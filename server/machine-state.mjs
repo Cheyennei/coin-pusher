@@ -37,6 +37,7 @@ export function saveMachineState(file, unit) {
   const state = {
     version: STATE_VERSION,
     unit: fields(unit, UNIT_FIELDS),
+    food:unit.food,
     screen: screenState,
     board: {
       ...fields(board, BOARD_FIELDS),
@@ -72,9 +73,11 @@ function restoreOut(board, state) {
 export function restoreMachineState(unit, state) {
   Object.assign(unit, fields(state.unit, UNIT_FIELDS));
   const { board, pusher, screen } = unit;
+  unit.food?.restore(state.food);
   const { callbacks: _, ...screenState } = state.screen;
   Object.assign(screen, screenState);
   Object.assign(board, fields(state.board, BOARD_FIELDS));
+  board.holeFlash.length = board.holeCount;
   restoreOut(board,state.board);
   for (const arm of board.arms) arm.setTransform(arm.getPosition(), -board.wiperAngle);
   for (const { coin, position, velocity, angularVelocity, gravityScale } of state.board.coins) {
@@ -114,6 +117,7 @@ export function importMachineSeed(unit, seed) {
     litSlots: seed.lit, litHoles: new Set(seed.lit), currentOutSymbols: seed.out,
     outDangerHoles: new Set(seed.out), holeFlash: seed.holeFlash,
   });
+  board.holeFlash.length = board.holeCount;
   restoreOut(board,{});
   for (const arm of board.arms) arm.setTransform(arm.getPosition(), -board.wiperAngle);
   Object.assign(screen, {

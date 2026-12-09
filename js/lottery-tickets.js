@@ -1,5 +1,5 @@
 /**
- * 六款高仿真刮刮乐票种配置、防伪编码、随机票面生成器与精确判奖渲染器
+ * 刮刮乐票种配置、随机票面生成器与判奖渲染器
  */
 
 function randInt(min, max) {
@@ -887,6 +887,62 @@ export const TICKET_TYPES = [
               </div>
             </div>
           `;
+        }
+      };
+    }
+  },
+  {
+    id: "frost-seven",
+    name: "霜火七号",
+    price: 20,
+    jackpot: 10000,
+    modeTag: "20 格 · 最高三倍",
+    icon: "❄",
+    accent: "#79bdcf",
+    ruleText: "刮出 7 得该格金额，77 得两倍，777 得三倍。各中奖格的奖金相加。",
+    foilTheme: {
+      baseStops: ["#27364b","#657b91","#344356","#8da5b6","#263244"],
+      shavingColors: ["#ccdbe0","#abcfdf","#4b637c","#e9f9fe"],
+      guideInk: "#eaf9ff",
+      guideBorder: "#a2c7d8",
+      isDarkFoil: true
+    },
+    generate() {
+      const { hits } = pickWeighted([
+        { w:62, hits:[] },
+        { w:22, hits:[[1,20]] },
+        { w:10, hits:[[2,20]] },
+        { w:4, hits:[[1,20],[3,20]] },
+        { w:1.5, hits:[[2,50],[3,20]] },
+        { w:.42, hits:[[3,100]] },
+        { w:.07, hits:[[2,500]] },
+        { w:.01, hits:[[1,10000]] }
+      ]);
+      const misses = ["❖","✧","◈","♧","✦","❅"];
+      const amounts = [20,50,100,300,500,1000,10000];
+      const totalWin = hits.reduce((sum,[mult,amount]) => sum+mult*amount,0);
+      const cells = shuffle([
+        ...hits.map(([mult,amount]) => ({ icon:"7".repeat(mult), mult, amount })),
+        ...Array.from({length:20-hits.length}, () => ({
+          icon:misses[randInt(0,misses.length-1)], mult:0,
+          amount:amounts[randInt(0,amounts.length-1)]
+        }))
+      ]);
+      return {
+        totalWin,
+        summary: hits.length ? `霜火七号 · ${hits.length} 格中奖，合计 ${totalWin} 币` : "这张霜火七号未中奖。",
+        renderHTML() {
+          return `<article class="frost-ticket" aria-label="霜火七号">
+            <header class="frost-hero">
+              <div><small>✦ 星光即开票</small><strong>霜火七号</strong><span>FROST SEVEN</span></div>
+            </header>
+            <div class="frost-band"><span>20 格刮奖</span><b>最高 10,000 币</b><span>票价 20 币</span></div>
+            <div class="frost-grid">${cells.map(({icon,mult,amount}) =>
+              `<div class="frost-cell" data-foil-spot="1" data-cell-kind="frost" data-win="${Number(Boolean(mult))}" data-instant-win="${Number(Boolean(mult))}">
+                <b>${icon}</b><span>${amount.toLocaleString("zh-CN")}</span>
+              </div>`).join("")}</div>
+            <div class="frost-foot"><span>7 ×1　77 ×2　777 ×3</span><span>限游戏厅代币</span></div>
+          </article>`;
         }
       };
     }

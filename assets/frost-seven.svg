@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 170">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f4fdff"/><stop offset="1" stop-color="#aacfdc"/>
+    </linearGradient>
+    <linearGradient id="ruby" x2=".78" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ff6673"/><stop offset=".41" stop-color="#e92143"/><stop offset="1" stop-color="#b40e3d"/>
+    </linearGradient>
+    <linearGradient id="depth" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#9a1636"/><stop offset="1" stop-color="#460c2e"/>
+    </linearGradient>
+    <pattern id="snow" width="91" height="70" patternUnits="userSpaceOnUse">
+      <path d="M28 7v24M17.6 13l20.8 12M17.6 25l20.8-12M23 10l5 5 5-5m-10 18 5-5 5 5" fill="none" stroke="#5793a8" stroke-width="1.15" opacity=".28"/>
+      <g fill="#fff" opacity=".72"><circle cx="66" cy="24" r="2"/><circle cx="73" cy="57" r="1.4"/><circle cx="40" cy="55" r="1"/><circle cx="4" cy="41" r="1.5"/></g>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v170H0z"/>
+  <path fill="url(#snow)" d="M0 0h480v170H0z"/>
+  <path d="M0 143 98 112l53 16 79-39 64 23 72-59 114 50v67H0z" fill="#8ab6cb" opacity=".44"/>
+  <path d="m0 155 80-15 56 18 101-27 74 13 73-32 96 20v38H0z" fill="#effaff"/>
+  <path d="M15 16h450v138H15z" fill="none" stroke="#f9ffff" opacity=".8"/>
+  <path d="m296 129 41-13 114 5-25 18-104 8z" fill="#7493a5" opacity=".48"/>
+  <path d="m293 27 17-12 134 7 6 33-45 42-21 42-56 4-15-13 18-45 43-37-68 2z" fill="url(#depth)"/>
+  <path d="m293 27 17-12 134 7-11 30-42 37-23 42-55-1 18-45 43-37-81 2z" fill="url(#ruby)" stroke="#ff6976" stroke-width="1.25"/>
+  <path d="m296 31 17-12 124 7m-118 99 17-37 44-40" fill="none" stroke="#ff8999" stroke-width="2" opacity=".63"/>
+  <path d="m313 130 55 1 16 8-56 4z" fill="#7e1838"/>
+  <path d="M262 64l3 7 7 3-7 3-3 7-3-7-7-3 7-3zm191 14 2 5 6 2-6 2-2 6-2-6-5-2 5-2z" fill="#fff"/>
+</svg>

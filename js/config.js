@@ -73,8 +73,7 @@ export const POOL_MAX = 100;
 
 // 游戏厅三连机：三台机器左右并排，每台机器正前方各配一个座位
 export const MACHINE_COUNT = PUSHER_LAYOUT.count;
-export const MACHINE_SPACING = PUSHER_LAYOUT.spacing;
-export const machineX = (index) => (index - (MACHINE_COUNT - 1) / 2) * MACHINE_SPACING;
+export const machineX = index => PUSHER_LAYOUT.x[index];
 
 // 叠叠乐 1~6 层对应倍率
 export const STACKER_MULTIPLIERS = [1, 3, 5, 10, 20, 30];
@@ -165,6 +164,11 @@ export const LAYOUT = {
   HOLE_Y: 632,
   HOLE_H: 54,
 };
+
+export const FOOD_BOARD_BARS = [144, 248, 352, 456].map(x => ({
+  x, top: 329, bottom: 390, radius: 6.5,
+}));
+export const FOOD_HOLE_DIVIDER_TOP = LAYOUT.HOLE_Y + 10;
 
 // 每列图案中心也是末排钉心。硬币尺寸调小 10%，能动的推盘厚度约为硬币直径的 90%！
 const lanePitch = (LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT) / SYMBOLS.length;

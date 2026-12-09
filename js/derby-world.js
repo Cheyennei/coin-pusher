@@ -4,6 +4,7 @@
 
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { DERBY_HORSES, DERBY_SPECIAL_LABELS, sampleDerbyRace } from './horse-derby.js';
+import { paintDerbyTrendBoard } from './derby-trend.js';
 
 import { batchDecorations } from './mesh-batching.js';
 
@@ -536,7 +537,121 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
   // 碰撞障碍物（把沙盘与贴边圆凳圈入，四周走道依然宽达 1000+）
   obstacles.push({ x: station.x, z: station.z, w: 1860, d: 1320 });
 
+  // 8. 赛马台旁「彩票店风格」双面立式高清走势图大看板（仅在主大厅层可见，不遮挡俯瞰跑马特写）
+  const trendStand = new T.Group();
+  const trendOffsetX = -1060;
+  const trendOffsetZ = -340;
+  trendStand.position.set(trendOffsetX, 0, trendOffsetZ);
+  // 斜向东北方（面向从推币机区走来与赛马台旁的玩家），背面亦同步显示走势图
+  trendStand.rotation.y = Math.PI - 0.36;
+  group.add(trendStand);
+
+  const trendDecor = new T.Group();
+  trendStand.add(trendDecor);
+
+  const markerRed = new T.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+  const markerBlue = new T.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 });
+  const markerInk = new T.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4 });
+  const chalkWood = new T.MeshStandardMaterial({ color: 0x854d0e, roughness: 0.55 });
+
+  // 底座与双黄铜立柱支架
+  addMesh(trendDecor, cube, darkBase, 0, 22, 0, 620, 44, 210);
+  addMesh(trendDecor, cube, brass, 0, 48, 0, 636, 10, 224);
+  for (const sx of [-285, 285]) {
+    addMesh(trendDecor, cube, walnut, sx, 620, 0, 38, 1140, 68);
+    addMesh(trendDecor, cube, brass, sx, 620, 36, 14, 1120, 6);
+    addMesh(trendDecor, cube, brass, sx, 620, -36, 14, 1120, 6);
+    // 两侧立柱暖金装饰灯条
+    addMesh(trendDecor, cube, neonGold, sx + (sx < 0 ? -21 : 21), 830, 0, 5, 620, 8);
+  }
+  // 下部胡桃木裙板（带黄铜横撑）
+  addMesh(trendDecor, cube, walnut, 0, 278, 0, 540, 440, 42);
+  addMesh(trendDecor, cube, brass, 0, 502, 0, 590, 14, 72);
+  // 走势图主体厚木背框与四边红金画框
+  addMesh(trendDecor, cube, walnut, 0, 835, 0, 574, 626, 46);
+  addMesh(trendDecor, cube, crimson, 0, 1188, 0, 614, 76, 84);
+  addMesh(trendDecor, cube, brass, 0, 1230, 0, 630, 10, 94);
+  addMesh(trendDecor, cube, brass, 0, 1146, 0, 620, 10, 88);
+
+  // 顶部复古射灯臂（正反双侧照亮白板）
+  for (const dir of [-1, 1]) {
+    addMesh(trendDecor, cube, brass, -140, 1218, dir * 68, 8, 8, 92);
+    addMesh(trendDecor, cube, brass, 140, 1218, dir * 68, 8, 8, 92);
+    addMesh(trendDecor, cube, darkBase, 0, 1216, dir * 112, 340, 18, 28);
+    addMesh(trendDecor, cube, neonGold, 0, 1205, dir * 112, 316, 5, 16);
+    // 彩票店经典白板笔槽 + 红蓝黑三支记号笔 + 板擦
+    addMesh(trendDecor, cube, brass, 0, 520, dir * 48, 536, 12, 42);
+    addMesh(trendDecor, cyl, markerRed, -150, 532, dir * 54, 5, 62, 5).rotation.z = Math.PI / 2;
+    addMesh(trendDecor, cyl, markerBlue, -68, 532, dir * 54, 5, 62, 5).rotation.z = Math.PI / 2;
+    addMesh(trendDecor, cyl, markerInk, 14, 532, dir * 54, 5, 62, 5).rotation.z = Math.PI / 2;
+    addMesh(trendDecor, cube, chalkWood, 150, 534, dir * 54, 72, 20, 26);
+  }
+
+  // 顶部灯箱招牌贴图
+  const trendMarqueeTex = makeCanvasTex(512, 72, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    g.addColorStop(0, '#7f1d1d');
+    g.addColorStop(0.5, '#b91c1c');
+    g.addColorStop(1, '#7f1d1d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '900 34px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('📈 彩票店级赛马走势图', w / 2, h / 2 + 1);
+  }, 2);
+  const trendMarqueeMat = new T.MeshBasicMaterial({ map: trendMarqueeTex, toneMapped: false });
+  for (const dir of [-1, 1]) {
+    const m = new T.Mesh(new T.PlaneGeometry(576, 60), trendMarqueeMat);
+    m.position.set(0, 1188, dir * 43);
+    if (dir < 0) m.rotation.y = Math.PI;
+    trendStand.add(m);
+  }
+
+  // 双面高清 1024×1120 走势图白板（可射线点击直接打开 30 期完整互动走势大表）
+  const trendTex = makeCanvasTex(1024, 1120, (ctx, w, h) => {
+    paintDerbyTrendBoard(ctx, w, h, [], { roundId: 1, phase: 'betting' });
+  }, compact ? 1 : 1.5);
+  const trendScreenMat = new T.MeshBasicMaterial({ map: trendTex, toneMapped: false });
+  const trendHitTargets = [];
+  for (const dir of [-1, 1]) {
+    const board = new T.Mesh(new T.PlaneGeometry(542, 594), trendScreenMat);
+    board.position.set(0, 835, dir * 24.5);
+    if (dir < 0) board.rotation.y = Math.PI;
+    board.userData.derbyTrendBoard = true;
+    trendStand.add(board);
+    trendHitTargets.push(board);
+  }
+
+  batchDecorations(trendDecor);
+
+  const trendObstacle = {
+    x: station.x + trendOffsetX,
+    z: station.z + trendOffsetZ,
+    w: 440,
+    d: 260,
+  };
+
   let lastTowerKey = '';
+  let lastTrendKey = '';
+
+  function paintTrendScreen(state) {
+    const history = Array.isArray(state?.history) ? state.history : [];
+    const latest = history[0];
+    const key = `${state?.roundId ?? 1}|${state?.phase ?? 'betting'}|${history.length}|${latest?.roundId ?? 0}|${latest?.quinella ?? ''}`;
+    if (key === lastTrendKey) return;
+    lastTrendKey = key;
+    const { ctx } = trendTex.userData;
+    paintDerbyTrendBoard(ctx, 1024, 1120, history, {
+      roundId: state?.roundId,
+      phase: state?.phase,
+    });
+    trendTex.needsUpdate = true;
+  }
 
   function paintTowerScreen(state, liveRanks) {
     const phase = state?.phase || 'betting';
@@ -676,8 +791,9 @@ export function makeHorseDerbyTable(room, obstacles, station, compact = false) {
     }
 
     paintTowerScreen(state, liveRanks);
+    paintTrendScreen(state);
     return liveRanks;
   }
 
-  return { group, update, frameCamera, viewerLayer };
+  return { group, update, frameCamera, viewerLayer, trendStand, trendHitTargets, trendObstacle };
 }

@@ -9,12 +9,49 @@ import {
   PINBALL_SLOT_COUNT,
   slotCenterX,
 } from './pinball-game.js';
+import { ballReflectionMap, ballContactShadow } from './ball-machine-materials.js';
 
 const boxGeo = new T.BoxGeometry(1, 1, 1);
 const cylGeo = new T.CylinderGeometry(1, 1, 1, 18);
 const sphereGeo = new T.SphereGeometry(1, 18, 12);
 
 const BOARD_TILT_X = -Math.PI / 2 + 0.44; // 约 25° 倾斜面向玩家，还原真实台湾弹珠台倾角！
+
+function archRailGeometry() {
+  const { archCenterY, archRadius } = PINBALL_BOARD;
+  const rail = new T.Shape();
+  rail.absarc(0, archCenterY, archRadius + 6, 0, Math.PI, false);
+  rail.absarc(0, archCenterY, archRadius, Math.PI, 0, true);
+  rail.closePath();
+  return new T.ExtrudeGeometry(rail, { depth: 19, curveSegments: 30, bevelEnabled: false });
+}
+
+function springGeometry() {
+  const points = Array.from({ length: 73 }, (_, index) => {
+    const t = index / 72;
+    const angle = t * Math.PI * 14;
+    return new T.Vector3(Math.cos(angle) * 7, -t * 33, Math.sin(angle) * 7);
+  });
+  return new T.TubeGeometry(new T.CatmullRomCurve3(points), 72, 1.1, 5, false);
+}
+
+function cabinetSideGeometry() {
+  const outline = new T.Shape();
+  outline.moveTo(318, 58);
+  outline.lineTo(318, 1190);
+  outline.lineTo(126, 1190);
+  outline.lineTo(126, 936);
+  outline.quadraticCurveTo(126, 855, 86, 817);
+  outline.lineTo(-268, 624);
+  outline.quadraticCurveTo(-286, 613, -286, 588);
+  outline.lineTo(-286, 58);
+  outline.closePath();
+  return new T.ExtrudeGeometry(outline, { depth: 17, bevelEnabled: false }).rotateY(Math.PI / 2);
+}
+
+const archRailGeo = archRailGeometry();
+const springGeo = springGeometry();
+const cabinetSideGeo = cabinetSideGeometry();
 
 function makeCanvasTex(w, h, drawFn) {
   const canvas = document.createElement('canvas');
@@ -104,7 +141,8 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   const darkPanelMat = new T.MeshStandardMaterial({ color: 0x1e1830, roughness: 0.48, metalness: 0.18 });
   const accentMat = new T.MeshStandardMaterial({ color: accentColor, roughness: 0.32, metalness: 0.22 });
   const neonTrimMat = new T.MeshBasicMaterial({ color: accentColor === 0xf59e0b ? 0xffe066 : 0xf472b6, toneMapped: false });
-  const chromeMat = new T.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.88 });
+  const reflection = ballReflectionMap();
+  const chromeMat = new T.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.27, metalness: 0.79, envMap: reflection, envMapIntensity: .68 });
   const yellowDivMat = new T.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.25 });
   const whiteRailMat = new T.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.12 });
 
@@ -126,29 +164,45 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   // 1. 经典 L 型坐式弹珠机外壳（宽 440, 深 660, 高 1280）
   addBox(cab, darkPanelMat, 0, 26, 0, 444, 52, 620);         // 底座
   addBox(cab, accentMat, 0, 260, -18, 434, 420, 560);        // 下箱体
-  addBox(cab, shellMat, -214, 620, -24, 24, 1140, 590);      // 左侧板
-  addBox(cab, shellMat, 214, 620, -24, 24, 1140, 590);       // 右侧板
+  for (const x of [-222, 205]) {
+    const side = new T.Mesh(cabinetSideGeo, shellMat);
+    side.position.x = x;
+    cab.add(side);
+    const trim = addBox(cab, neonTrimMat, x + 8.5, 724, 76, 12, 364, 5);
+    trim.rotation.x = -1.07;
+  }
   addBox(cab, darkPanelMat, 0, 640, -308, 430, 1160, 26);    // 背板
   addBox(cab, accentMat, 0, 1218, -165, 446, 36, 315);       // 顶帽
 
   // 左右发光灯带（图 1 标志性暖黄/粉霓虹侧轮廓灯！）
-  addBox(cab, neonTrimMat, -225, 620, 272, 8, 920, 10);
-  addBox(cab, neonTrimMat, 225, 620, 272, 8, 920, 10);
+  addBox(cab, neonTrimMat, -220, 325, 286, 8, 484, 7);
+  addBox(cab, neonTrimMat, 220, 325, 286, 8, 484, 7);
   addBox(cab, neonTrimMat, 0, 1236, -8, 442, 10, 10);
 
   // 前方操控面板 + 接币杯 + 投币口装饰
   addBox(cab, shellMat, 0, 490, 248, 404, 110, 126);
   addBox(cab, darkPanelMat, 0, 550, 248, 396, 16, 112);
-  addBox(cab, chromeMat, -120, 562, 250, 64, 10, 64);        // 绿色/发光大拍键座
-  addBox(cab, accentMat, 0, 385, 294, 170, 58, 74);          // 下方出币槽杯
+  addBox(cab, chromeMat, -120, 557, 249, 43, 11, 68).rotation.y = -.08;
+  addBox(cab, darkPanelMat, -120, 563, 249, 5, 4, 36).rotation.y = -.08;
+  addBox(cab, darkPanelMat, 0, 268, 268, 344, 274, 17);
+  addBox(cab, accentMat, 0, 268, 278, 330, 260, 7);
+  addCyl(cab, chromeMat, 131, 350, 285, 9, 7).rotation.x = Math.PI / 2;
+  addBox(cab, darkPanelMat, 131, 350, 289, 8, 2, 2);
+  addBox(cab, darkPanelMat, 0, 385, 293, 146, 45, 13);
+  addBox(cab, chromeMat, 0, 362, 313, 158, 7, 48);
+  for (const side of [-1, 1]) addBox(cab, chromeMat, side * 75, 383, 308, 7, 46, 40);
 
   // 2. 顶部竖直背板 LED 数码管显示器（显示投入币数、本局随机倍率、红灯数量与得分）
+  addBox(cab, darkPanelMat, 0, 1072, -200, 407, 196, 76);
+  addBox(cab, accentMat, 0, 1072, -160, 400, 182, 10);
+  addBox(cab, chromeMat, 0, 954, -163, 371, 14, 38);
+  addBox(cab, neonTrimMat, 0, 948, -151, 354, 5, 16);
   const backboxTex = makeCanvasTex(640, 280);
   const backboxScreen = new T.Mesh(
     new T.PlaneGeometry(386, 168),
     new T.MeshBasicMaterial({ map: backboxTex, toneMapped: false })
   );
-  backboxScreen.position.set(0, 1072, -162);
+  backboxScreen.position.set(0, 1072, -154);
   cab.add(backboxScreen);
 
   // 3. 核心 25° 倾斜钉板玩区（playfield 局部：x ∈ [-186, 186], y ∈ [0, 500], z 垂直板面向上）
@@ -165,19 +219,16 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   boardMesh.position.set(0, 250, 0);
   boardPivot.add(boardMesh);
 
-  // 顶部圆弧光滑白轨（24 段组成完整 180° 拱门）
-  const archR = PINBALL_BOARD.archRadius + 4;
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 23) * Math.PI;
-    const ax = Math.cos(a) * archR;
-    const ay = PINBALL_BOARD.archCenterY + Math.sin(a) * archR;
-    const seg = addBox(boardPivot, whiteRailMat, ax, ay, 10, 28, 8, 22);
-    seg.rotation.z = a - Math.PI / 2;
-  }
+  const arch = new T.Mesh(archRailGeo, chromeMat);
+  arch.position.z = 1;
+  boardPivot.add(arch);
   // 左右侧栏 + 右侧发射滑道内隔板
   addBox(boardPivot, whiteRailMat, PINBALL_BOARD.leftWall - 4, 165, 10, 8, 310, 22);
   addBox(boardPivot, whiteRailMat, PINBALL_BOARD.outerRightWall + 4, 165, 10, 8, 310, 22);
-  addBox(boardPivot, whiteRailMat, PINBALL_BOARD.playRightWall + 1, PINBALL_BOARD.laneTopY / 2, 10, 6, PINBALL_BOARD.laneTopY, 22);
+  const laneWidth = PINBALL_BOARD.outerRightWall - PINBALL_BOARD.playRightWall;
+  addBox(boardPivot, chromeMat, PINBALL_BOARD.laneCenterX, PINBALL_BOARD.laneTopY / 2, .5, laneWidth - 1, PINBALL_BOARD.laneTopY, 1);
+  addBox(boardPivot, whiteRailMat, PINBALL_BOARD.playRightWall, PINBALL_BOARD.laneTopY / 2, 10, 3.2, PINBALL_BOARD.laneTopY, 20);
+  addCyl(boardPivot, chromeMat, PINBALL_BOARD.playRightWall, PINBALL_BOARD.laneTopY, 10, 1.6, 20).rotation.x = Math.PI / 2;
 
   // 37 颗亮银金属圆钉（InstancedMesh）
   const pegInst = new T.InstancedMesh(cylGeo, chromeMat, PINBALL_PEGS.length);
@@ -198,6 +249,7 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   for (let i = 0; i <= PINBALL_SLOT_COUNT; i++) {
     const dx = PINBALL_BOARD.leftWall + i * slotW;
     addBox(boardPivot, yellowDivMat, dx, (PINBALL_BOARD.slotTopY + PINBALL_BOARD.slotFloorY) / 2, 11, 3.2, PINBALL_BOARD.slotTopY - PINBALL_BOARD.slotFloorY, 22);
+    addCyl(boardPivot, yellowDivMat, dx, PINBALL_BOARD.slotTopY, 11, 1.6, 22).rotation.x = Math.PI / 2;
   }
   // 槽底挡条
   addBox(boardPivot, yellowDivMat, (PINBALL_BOARD.leftWall + PINBALL_BOARD.playRightWall) / 2, PINBALL_BOARD.slotFloorY - 3, 10, PINBALL_BOARD.playRightWall - PINBALL_BOARD.leftWall, 6, 22);
@@ -234,6 +286,10 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   const plungerGroup = new T.Group();
   plungerGroup.position.set(PINBALL_BOARD.laneCenterX, 34, 10);
   boardPivot.add(plungerGroup);
+  addCyl(boardPivot, chromeMat, PINBALL_BOARD.laneCenterX, -24, 10, 11, 15);
+  const spring = new T.Mesh(springGeo, chromeMat);
+  spring.position.set(PINBALL_BOARD.laneCenterX, 15, 10);
+  boardPivot.add(spring);
   addCyl(plungerGroup, chromeMat, 0, -28, 0, 4.5, 68);
   const plungerKnob = new T.Mesh(sphereGeo, new T.MeshStandardMaterial({ color: 0xef4444, roughness: 0.25, metalness: 0.2 }));
   plungerKnob.scale.set(11, 11, 11);
@@ -244,27 +300,49 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
   const ballMat = new T.MeshStandardMaterial({
     color: 0xf8fafc,
     metalness: 0.92,
-    roughness: 0.1,
+    roughness: 0.17,
+    envMap: reflection,
+    envMapIntensity: 1.25,
   });
   const steelBall = new T.Mesh(sphereGeo, ballMat);
   steelBall.scale.setScalar(PINBALL_BOARD.ballRadius);
-  steelBall.position.set(PINBALL_BOARD.laneCenterX, 44, PINBALL_BOARD.ballRadius + 1);
-  boardPivot.add(steelBall);
+  steelBall.position.set(PINBALL_BOARD.laneCenterX, PINBALL_BOARD.launchY, PINBALL_BOARD.ballRadius + 1.2);
+  const steelShadow = new T.Mesh(new T.PlaneGeometry(25, 25), new T.MeshBasicMaterial({
+    map: ballContactShadow(), transparent: true, depthWrite: false, opacity: .83,
+  }));
+  steelShadow.position.set(PINBALL_BOARD.laneCenterX, PINBALL_BOARD.launchY, 2.2);
+  boardPivot.add(steelShadow, steelBall);
 
   // 倾斜高透玻璃盖板
+  const glazing = makeCanvasTex(128, 256, (ctx, w, h) => {
+    const sheen = ctx.createLinearGradient(0, 0, w, h * .8);
+    sheen.addColorStop(0, 'rgba(200, 219, 230, .10)');
+    sheen.addColorStop(.16, 'rgba(200, 219, 230, .025)');
+    sheen.addColorStop(.38, 'rgba(200, 219, 230, .02)');
+    sheen.addColorStop(.43, 'rgba(234, 245, 255, .11)');
+    sheen.addColorStop(.46, 'rgba(234, 245, 255, .06)');
+    sheen.addColorStop(.54, 'rgba(221, 235, 246, .02)');
+    sheen.addColorStop(1, 'rgba(200, 219, 230, .08)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
+  });
   const glass = new T.Mesh(
     new T.PlaneGeometry(378, 506),
-    new T.MeshStandardMaterial({
-      color: 0xe0f2fe,
+    new T.MeshBasicMaterial({
+      map: glazing,
       transparent: true,
-      opacity: 0.08,
-      roughness: 0.08,
-      metalness: 0.12,
       depthWrite: false,
     })
   );
   glass.position.set(0, 250, 26);
   boardPivot.add(glass);
+  for (const side of [-1, 1]) {
+    addBox(boardPivot, chromeMat, side * 190, 250, 21, 8, 508, 13);
+    for (const y of [14, 246, 489]) {
+      addCyl(boardPivot, darkPanelMat, side * 190, y, 28, 2, 2).rotation.x = Math.PI / 2;
+    }
+  }
+  addBox(boardPivot, chromeMat, 0, 502, 21, 388, 8, 13);
 
   // 4. 图 1 同款橙黄白条坐式圆凳（摆放在机台正前方）
   const stool = new T.Group();
@@ -360,7 +438,9 @@ function buildSinglePinballCabinet(isInteractive = true, accentColor = 0xf59e0b)
     cab,
     slotLamps,
     plungerGroup,
+    spring,
     steelBall,
+    steelShadow,
     paintBackbox,
     isInteractive,
   };
@@ -407,10 +487,10 @@ export function makePinballMachine(room, obstacles, station, compact = false) {
 
     // 机台 group.rotation.y = -π/2，局部 +Z 对应世界 -X
     // 从玩家坐姿偏高处正视整块倾斜钉板、14槽红灯排与上方数码管背板！
-    const dist = portrait ? Math.max(820, 560 / aspect) : Math.max(840, 820 / Math.min(1.4, aspect));
+    const dist = portrait ? Math.max(870, 560 / aspect) : Math.max(930, 860 / Math.min(1.4, aspect));
     const baseY = room.position.y;
     camera.position.set(station.x - dist, baseY + 1210, station.z);
-    camera.lookAt(station.x + 25, baseY + 795, station.z);
+    camera.lookAt(station.x + 25, baseY + 816, station.z);
     return camera;
   }
 
@@ -447,11 +527,14 @@ export function makePinballMachine(room, obstacles, station, compact = false) {
     // 弹簧拉杆随蓄力值 power ∈ [0, 1] 实时往外拉出
     const pull = Math.max(0, Math.min(1, viewState?.pullPower || 0));
     mainCab.plungerGroup.position.y = 34 - pull * 42;
+    mainCab.spring.scale.y = 1 - pull * .55;
+    mainCab.spring.position.y = 15 - pull * 18;
 
     // 钢珠 2D 钉板坐标映射至 3D
     const bx = viewState?.ballX ?? PINBALL_BOARD.laneCenterX;
-    const by = viewState?.ballY ?? (44 - pull * 18);
+    const by = viewState?.ballY ?? PINBALL_BOARD.launchY;
     mainCab.steelBall.position.set(bx, by, PINBALL_BOARD.ballRadius + 1.2);
+    mainCab.steelShadow.position.set(bx, by, 2.2);
 
     mainCab.paintBackbox(viewState);
   }

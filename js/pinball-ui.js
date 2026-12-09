@@ -7,6 +7,7 @@ import {
   PINBALL_BOARD,
   simulatePinballShot,
   samplePinballPath,
+  slotCenterX,
   PinballArcadeEngine,
 } from './pinball-game.js';
 import { audio } from './audio.js';
@@ -27,9 +28,10 @@ export class PinballController {
     this.pullPower = 0;
 
     // 钢珠飞行动画状态
-    this.flight = null; // { path, pegHitsMs, nextPegIdx, startedAt, durationMs, landingSlot }
+    this.flight = null;
     this.ballX = PINBALL_BOARD.laneCenterX;
-    this.ballY = 44;
+    this.ballY = PINBALL_BOARD.launchY;
+    this.springPower = 0;
     this.viewport = { x: 0, top: 0, w: 0, h: 0 };
 
     // 单机本地引擎
@@ -181,7 +183,7 @@ export class PinballController {
     this.winningSlot = -1;
     this.lastWin = 0;
     this.ballX = PINBALL_BOARD.laneCenterX;
-    this.ballY = 44;
+    this.ballY = PINBALL_BOARD.launchY;
 
     if (this.hall.network?.cloud) {
       this.hall.network.move?.();
@@ -207,7 +209,7 @@ export class PinballController {
     this.pullPower = 0;
     this.charging = false;
     this.ballX = PINBALL_BOARD.laneCenterX;
-    this.ballY = 44;
+    this.ballY = PINBALL_BOARD.launchY;
     audio.playBonusSpin();
     const slotsLabel = round.litSlots.map((i) => `${i + 1}号`).join('、');
     this.setStatus(
@@ -248,10 +250,12 @@ export class PinballController {
     this.phase = 'flying';
     this.charging = false;
     this.pullPower = 0;
+    this.springPower = launch.power;
     const sim = simulatePinballShot({ power: launch.power, seed: launch.seed });
     this.flight = {
       path: sim.path,
       pegHitsMs: sim.pegHitsMs,
+      pegStrengths: sim.pegStrengths,
       nextPegIdx: 0,
       startedAt: performance.now(),
       durationMs: sim.durationMs,
@@ -264,6 +268,8 @@ export class PinballController {
 
   onRoundResult(res) {
     this.flight = null;
+    this.ballX = slotCenterX(res.landingSlot);
+    this.ballY = PINBALL_BOARD.slotFloorY + PINBALL_BOARD.ballRadius;
     this.winningSlot = res.hitRed ? res.landingSlot : -1;
     this.lastWin = res.payout || 0;
     this.phase = res.hitRed ? 'win' : 'miss';
@@ -287,7 +293,7 @@ export class PinballController {
       }
     } else {
       this.setStatus(`钢珠落入 ${slotNo} 号暗槽未中奖，调整蓄力力度再来一发！`);
-      audio.playMissThud();
+      audio.playPinballSeat();
     }
     this.renderHUD();
   }
@@ -328,15 +334,17 @@ export class PinballController {
       this.powerFillEl.style.width = '0%';
     }
 
-    // 60FPS 播放钢珠物理弹跳轨迹 + 撞钉音效
+    let springTravel = this.pullPower;
     if (this.flight) {
       const elapsed = nowPerfMs - this.flight.startedAt;
+      const recoil = Math.max(0, 1 - elapsed / 105);
+      springTravel = this.springPower * recoil ** 2;
       while (
         this.flight.nextPegIdx < this.flight.pegHitsMs.length &&
         elapsed >= this.flight.pegHitsMs[this.flight.nextPegIdx]
       ) {
-        this.flight.nextPegIdx++;
-        if (this.open) audio.playPinballPeg();
+        const index = this.flight.nextPegIdx++;
+        if (this.open) audio.playPinballPeg(this.flight.pegStrengths[index]);
       }
       const pos = samplePinballPath(this.flight.path, elapsed);
       this.ballX = pos.x;
@@ -354,7 +362,7 @@ export class PinballController {
         litSlots: this.currentRound?.litSlots ?? [],
         winningSlot: this.winningSlot,
         lastWin: this.lastWin,
-        pullPower: this.pullPower,
+        pullPower: springTravel,
         ballX: this.ballX,
         ballY: this.ballY,
       };

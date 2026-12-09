@@ -9,6 +9,7 @@ import { PlayLedger } from '../server/play-ledger.mjs';
 import { PUSHER_LAYOUT, SERVICE } from '../js/service-layout.js';
 import { createCloudServer } from '../server/cloud-arcade.mjs';
 import { createAdminServer } from '../server/admin.mjs';
+import { VOICE_RATE, VOICE_SAMPLES, VOICE_FRAME_BYTES, encodeVoice, decodeVoice } from '../js/voice-codec.js';
 
 function connectWS(url) {
   return new Promise((resolve, reject) => {
@@ -125,7 +126,7 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     ws1.send(JSON.stringify({ type: 'join', token: '', instance: 'p1' }));
     const w1 = await ws1.nextMsg((m) => !m._bin && m.type === 'welcome');
     assert.equal(w1.cloud, true);
-    assert.equal(w1.machines.length, 3);
+    assert.equal(w1.machines.length, 5);
     assert.ok(w1.machines.every(m => m.meta.st[9] === 0));
     const trayInit = await ws1.nextMsg((m) => m._bin && m.view.getUint8(0) === 0x02 && m.view.getUint8(1) === 0);
     assert.equal(trayInit.view.getUint16(6, true), 0);
@@ -208,6 +209,27 @@ test('multi-core cloud arcade streams binary delta frames, blocks unauthorized c
     assert.deepEqual((await ws1.nextMsg(m => m.type === 'wallet')).wallet,
       { balance: 202, carried: 0 });
     assert.equal((await ws1.nextMsg(m => m.type === 'deposited')).amount, 52);
+    g1.x = PUSHER_LAYOUT.x[3];
+    g1.z = PUSHER_LAYOUT.seatZ + 190;
+    ws1.send(JSON.stringify({ type:'sit',seat:3 }));
+    assert.equal((await ws1.nextMsg(m=>m.type==='seat')).seat,3);
+    const fourth=await ws1.nextMsg(m=>m._bin && m.view.getUint8(0)===0x02 && m.view.getUint8(1)===3);
+    assert.ok(fourth._bin);
+    ws1.send(JSON.stringify({type:'stand'}));
+    assert.equal((await ws1.nextMsg(m=>m.type==='seat')).seat,null);
+    g1.x=PUSHER_LAYOUT.x[4];g1.z=PUSHER_LAYOUT.seatZ+190;
+    ws1.send(JSON.stringify({type:'sit',seat:4}));
+    assert.equal((await ws1.nextMsg(m=>m.type==='seat')).seat,4);
+    const fifth=await ws1.nextMsg(m=>m._bin && m.view.getUint8(0)===0x02 && m.view.getUint8(1)===4);
+    assert.ok(fifth._bin);
+    app.arcade.accounts.change(g1.accountId,0,5);
+    ws1.send(JSON.stringify({type:'cmd',unit:4,action:'drop'}));
+    await ws1.nextMsg(m=>m.type==='cloud_tick' && m.u?.some(u=>u.i===4 && u.meta?.food?.balls===1));
+    await app.arcade.fastStepUnit(4,240,1/40);
+    const result=await ws1.nextMsg(m=>m.type==='cloud_tick' && m.u?.some(u=>u.i===4 && u.meta?.food?.last));
+    const meta=result.u.find(u=>u.i===4).meta;
+    assert.equal(meta.st[4],0,'food balls never queue a legacy spin');
+    assert.equal(meta.food.last.id,1);
     assert.ok(app.arcade.unitCache[0].totalInserted >= 1);
   } finally {
     ws1?.close();
@@ -413,7 +435,7 @@ test('three workers claim a common jackpot, reset only the winner, and persist i
     send(ws1, { type: 'play_history' });
     const history = (await ws1.nextMsg(m => m.type === 'play_history')).data;
     assert.equal(history.sessions[0].id, playA);
-    assert.equal(history.totals.length, 3);
+    assert.equal(history.totals.length, 5);
   } finally {
     ws1?.close();
     ws2?.close();
@@ -528,6 +550,83 @@ test('hall chat broadcasts, while direct messages are delivered only to their tw
     assert.equal((await alice.nextMsg(m => m.type === 'chat_error')).text, '对方已离线');
     send(alice, { type: 'chat_send', text: 'x'.repeat(241), request: 5 });
     assert.equal((await alice.nextMsg(m => m.type === 'chat_error')).request, 5);
+  } finally {
+    for (const ws of clients) ws.close();
+    await app.close();
+  }
+});
+
+test('voice delivers independently decodable audio only to active members, with single-use tickets', async () => {
+  const app = createCloudServer();
+  const clients = [];
+  const signal = Float32Array.from({ length: VOICE_SAMPLES }, (_, i) => .46 * Math.sin(i * 2 * Math.PI * 440 / VOICE_RATE));
+  const audio = encodeVoice(signal);
+  assert.equal(audio.byteLength, VOICE_FRAME_BYTES);
+  const decoded = decodeVoice(audio);
+  const rmsError = Math.sqrt(decoded.reduce((sum, sample, i) => sum + (sample - signal[i]) ** 2, 0) / VOICE_SAMPLES);
+  assert.ok(rmsError < .052);
+  assert.equal(decodeVoice(encodeVoice(Float32Array.from(signal, value => value - .5)))[0], -.5);
+
+  try {
+    await app.ready;
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const gameURL = `ws://127.0.0.1:${app.server.address().port}/ws`;
+    const open = async (suffix = '') => {
+      const ws = await connectWS(gameURL + suffix);
+      clients.push(ws);
+      return ws;
+    };
+    const send = (ws, data) => ws.send(JSON.stringify(data));
+    const waitForClose = ws => new Promise(resolve => ws.addEventListener('close', resolve, { once: true }));
+    const guest = async () => {
+      const ws = await open();
+      send(ws, { type: 'join' });
+      const welcome = await ws.nextMsg(msg => msg.type === 'welcome');
+      assert.equal(welcome.voice, true);
+      return { ws, id: welcome.self.id };
+    };
+    const ticket = async ({ ws, id }) => {
+      send(ws, { type: 'voice_ticket', request: 1 });
+      const response = await ws.nextMsg(msg => msg.type === 'voice_ticket');
+      return { id, key: response.key };
+    };
+    const roster = (ws, size) => ws.nextMsg(msg => msg.type === 'voice_roster' && msg.ids.length === size);
+    const alice = await guest();
+    const bob = await guest();
+    const spectator = await guest();
+    const hello = await ticket(alice);
+    const impostor = await open('?voice=1');
+    const impostorClose = waitForClose(impostor);
+    send(impostor, { ...hello, id: bob.id });
+    assert.equal((await impostorClose).code, 1008);
+
+    const mic = await open('?voice=1');
+    send(mic, hello);
+    assert.deepEqual((await roster(mic, 1)).ids, [alice.id]);
+    const replay = await open('?voice=1');
+    const replayClose = waitForClose(replay);
+    send(replay, hello);
+    assert.equal((await replayClose).code, 1008);
+
+    const listener = await open('?voice=1');
+    send(listener, await ticket(bob));
+    assert.deepEqual((await roster(listener, 2)).ids, [alice.id, bob.id]);
+    await roster(mic, 2);
+    const rejectNormalChannel = ({ data }) => {
+      assert.ok(!(data instanceof ArrayBuffer) || data.byteLength !== VOICE_FRAME_BYTES + 4);
+    };
+    spectator.ws.addEventListener('message', rejectNormalChannel);
+    const ownAudio = [];
+    mic.addEventListener('message', ({ data }) => { if (data instanceof ArrayBuffer) ownAudio.push(data); });
+    mic.send(audio);
+    const forwarded = await listener.nextMsg(msg => msg._bin);
+    assert.equal(forwarded.view.getUint32(0), alice.id);
+    assert.deepEqual(new Uint8Array(forwarded.buf, 4), audio);
+    assert.equal(ownAudio.length, 0);
+    const micClose = waitForClose(mic);
+    send(alice.ws, { type: 'logout' });
+    await micClose;
+    assert.deepEqual((await roster(listener, 1)).ids, [bob.id]);
   } finally {
     for (const ws of clients) ws.close();
     await app.close();

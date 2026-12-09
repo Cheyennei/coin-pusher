@@ -1,5 +1,5 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import { CABINET, LAYOUT as L, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js';
+import { CABINET, LAYOUT as L, FOOD_HOLE_DIVIDER_TOP, GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET } from './config.js';
 import { shieldOutline } from './cabinet-art.js';
 import {
   backPrint,
@@ -13,6 +13,8 @@ import {
 } from './cabinet-textures.js';
 
 import { rulePlate } from './rule-plates.js';
+import { foodCabinetArt, foodBayLabels } from './food-cabinet-art.js';
+import { FOOD_HOLE_COUNT, FOOD_OUTLET, FOOD_TUBE_SECONDS } from './food-wheel.js';
 
 const metal = (color, metalness, roughness) => new T.MeshStandardMaterial({ color, metalness, roughness });
 
@@ -783,4 +785,249 @@ export function buildCabinet(scene, board, pusher, displays, compact = false) {
   mergeStaticCabinetMeshes(frame, new Set([...rulePlates, outletLampMesh, ...powerPanels]), compact);
 
   return { wipers, plate, shield, shieldGlow, outletIndicator, rulePlates, reflection, powerPanels, lampStrip };
+}
+
+function buildFoodRewardSpiral(frame,pusher,compact,coinVisual) {
+  const radius=57, track=34, shaftX=311, shaftZ=FOOD_OUTLET.depth+track;
+  const turns=2.65, sweep=2*Math.PI*turns, slope=FOOD_OUTLET.slope;
+  const incline=Math.hypot(1,slope);
+  const rimRise=pusher.R/incline, rimLead=rimRise*slope;
+  const chuteStartX=shaftX, chuteEndX=FOOD_OUTLET.x+rimLead;
+  const chuteRun=chuteStartX-chuteEndX;
+  const exitSurface=FOOD_OUTLET.height+pusher.H/2-rimRise;
+  const low=exitSurface+chuteRun*slope, high=low+sweep*track*slope;
+  const exitAngle=-Math.PI/2;
+  const helixLength=sweep*track*incline, chuteLength=chuteRun*incline;
+  // Constant speed on the helix, then uniform braking to the rigid body's exit speed.
+  const exitSpeed=FOOD_OUTLET.speed*incline;
+  const b=helixLength+2*chuteLength-FOOD_TUBE_SECONDS*exitSpeed;
+  const rollSpeed=(b+Math.sqrt(b*b+4*FOOD_TUBE_SECONDS*helixLength*exitSpeed))/(2*FOOD_TUBE_SECONDS);
+  const helixTime=helixLength/rollSpeed, chuteTime=FOOD_TUBE_SECONDS-helixTime;
+  const trim=metal(0xc47b39,.55,.3);
+  const bladeMaterial=new T.MeshStandardMaterial({color:0xffe313,emissive:0x857000,
+    emissiveIntensity:.32,roughness:.27,metalness:.18,side:T.DoubleSide});
+  // One continuous helicoid with a raised outer lip and a solid underside.
+  const profile=[[5,0],[radius-3,0],[radius,4],[radius,-4],[5,-5]];
+  const vertices=[],indices=[];
+  const segments=compact?96:144;
+  for(let i=0;i<=segments;i++) {
+    const t=i/segments,angle=exitAngle+sweep*(1-t);
+    for(const [r,offset] of profile) vertices.push(r*Math.cos(angle),high+(low-high)*t+offset,r*Math.sin(angle));
+    if(i===segments) break;
+    for(let j=0;j<profile.length;j++) {
+      const k=i*profile.length+j,n=i*profile.length+(j+1)%profile.length;
+      indices.push(k,k+profile.length,n,n,k+profile.length,n+profile.length);
+    }
+  }
+  const blade=new T.BufferGeometry();
+  blade.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  blade.setIndex(indices);blade.computeVertexNormals();
+  mesh(frame,blade,bladeMaterial,shaftX,0,shaftZ);
+  mesh(frame,new T.CylinderGeometry(5,5,high-low+12,16),bladeMaterial,shaftX,(high+low)/2,shaftZ);
+  const sleeve=new T.MeshPhongMaterial({color:0xceefed,transparent:true,opacity:.095,
+    specular:0xffffff,shininess:100,depthWrite:false});
+  const coverTop=high+2*pusher.R+4, coverBottom=low+2*pusher.R;
+  mesh(frame,new T.CylinderGeometry(radius+5,radius+5,coverTop-coverBottom,36,1,true),sleeve,shaftX,(coverTop+coverBottom)/2,shaftZ);
+  mesh(frame,new T.CylinderGeometry(radius+8,radius+8,16,36),steel,shaftX,coverTop+8,shaftZ);
+  const chuteStart=new T.Vector3(chuteStartX,low,FOOD_OUTLET.depth);
+  const chuteEnd=new T.Vector3(chuteEndX,exitSurface,FOOD_OUTLET.depth);
+  const drop=chuteEnd.clone().sub(chuteStart);
+  const chute=new T.Group();
+  chute.position.copy(chuteStart).lerp(chuteEnd,.5);
+  chute.rotation.order='YXZ';
+  chute.rotation.y=-Math.atan2(drop.z,drop.x);
+  chute.rotation.z=Math.atan2(drop.y,Math.hypot(drop.x,drop.z));
+  frame.add(chute);
+  const length=drop.length();
+  box(chute,0,-3,0,length,6,54,steel);
+  for(const side of [-1,1]) box(chute,0,5,side*26,length,12,3,trim);
+
+  const coins=new T.InstancedMesh(coinVisual.geometry,coinVisual.materials,12);
+  for(let i=0;i<coins.instanceMatrix.count;i++) coins.setColorAt(i,new T.Color(0xffdf84));
+  coins.name='螺旋滑道上的奖励币';
+  coins.frustumCulled=false;
+  coins.count=0;
+  coins.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  frame.add(coins);
+  const pose=new T.Object3D();
+  let ages,packetAt=0;
+  return (now,transit)=>{
+    if(ages!==transit) {
+      ages=transit;
+      packetAt=now;
+    }
+    coins.count=Math.min(coins.instanceMatrix.count,transit.length);
+    for(let i=0;i<coins.count;i++) {
+      const age=Math.min(FOOD_TUBE_SECONDS,transit[i]+Math.min(.045,(now-packetAt)/1000));
+      let angle=exitAngle, distance;
+      if(age<helixTime) {
+        distance=age*rollSpeed;
+        const progress=distance/helixLength;
+        angle+=sweep*(1-progress);
+        pose.position.set(shaftX+track*Math.cos(angle),high+(low-high)*progress,shaftZ+track*Math.sin(angle));
+      } else {
+        const elapsed=age-helixTime;
+        const slide=elapsed*(rollSpeed+(exitSpeed-rollSpeed)*.5*elapsed/chuteTime);
+        distance=helixLength+slide;
+        pose.position.copy(chuteStart).lerp(chuteEnd,slide/chuteLength);
+      }
+      // Lift the centre one radius along the surface normal; the rim stays on the track.
+      pose.position.x+=rimLead*Math.sin(angle);
+      pose.position.y+=rimRise;
+      pose.position.z-=rimLead*Math.cos(angle);
+      pose.rotation.set(Math.PI/2,-angle-Math.PI/2,0,'YXZ');
+      pose.rotateY((distance-helixLength-chuteLength)/pusher.R);
+      pose.updateMatrix();
+      coins.setMatrixAt(i,pose.matrix);
+    }
+    if(coins.count) coins.instanceMatrix.needsUpdate=true;
+  };
+}
+
+/** Glass-front bay. Both bays share the topper, each keeps a separate physics unit. */
+export function buildFoodPusher(scene,board,pusher,displays,compact,firstBay,coinVisual) {
+  const frame=new T.Group();
+  scene.add(frame);
+  const art=foodCabinetArt();
+  const labels=foodBayLabels();
+  const shared=getSharedAssets(compact);
+  const top=CABINET.boardTop, front=CABINET.deckFront, foot=CABINET.glassFoot;
+  const half=CABINET.halfWidth, tray=CABINET.trayHalfWidth;
+  const trayBack=CABINET.outletDepth, trayFront=CABINET.trayFront, floor=CABINET.trayFloor;
+  const cream=metal(0xffedda,.16,.35), turquoise=metal(0x519a9a,.37,.23);
+  const pink=metal(0xf39b84,.18,.34), coral=metal(0xf67864,.18,.34);
+  const glass=new T.MeshBasicMaterial({color:0xc8ffff,transparent:true,opacity:.09,depthWrite:false,side:T.DoubleSide});
+  const led=new T.MeshStandardMaterial({color:0x9dfff2,emissive:0x52d9ca,emissiveIntensity:.55,roughness:.32});
+  const plateGold=metal(0xcb9963,.69,.30);
+  const hw=pusher.PUSHER_HALF_W,knee=pusher.PUSHER_MAX_Y, fw=pusher.fanHalfWidth(front);
+  const powerPanels=[];
+  const mark=(...args)=>{const part=decal(...args);powerPanels.push(part);return part;};
+
+  // Upright glazed window, shallow lower door and continuous front console.
+  box(frame,0,top/2,-38,half*2,top+84,72,cream);
+  box(frame,0,top+41,91,half*2,87,262,cream);
+  box(frame,0,top+9,228,half*2-13,11,9,led);
+  box(frame,0,-17,foot+3,half*2-17,37,24,turquoise);
+  box(frame,0,2,foot+15,half*2-18,6,6,led);
+  const frontGlass=new T.PlaneGeometry(half*2-42,Math.hypot(top+6,foot-229));
+  const pane=mesh(frame,frontGlass,glass,0,(top+6)/2,(229+foot)/2);
+  pane.rotation.x=Math.atan2(229-foot,top+6);
+  pane.castShadow=pane.receiveShadow=false;pane.renderOrder=2;
+  const reflection=new T.Mesh(frontGlass,shared.glints);
+  reflection.position.copy(pane.position);reflection.position.z+=.35;
+  reflection.rotation.copy(pane.rotation);reflection.renderOrder=3;reflection.visible=false;
+  frame.add(reflection);
+  for(const side of [-1,1]) {
+    const x=side*(half-11);
+    rod(frame,[x,top+6,230],[x,1,foot+13],12,cream);
+    rod(frame,[x-side*5,top+6,235],[x-side*5,1,foot+16],3.8,led);
+    const cheek=new T.Shape([new T.Vector2(-55,0),new T.Vector2(foot,0),new T.Vector2(227,top+35),new T.Vector2(-55,top+35)]);
+    const wall=mesh(frame,new T.ShapeGeometry(cheek),glass,x,0,0);
+    wall.rotation.y=-Math.PI/2;wall.castShadow=wall.receiveShadow=false;
+  }
+
+  if(firstBay) {
+    const center=409;
+    box(frame,center,top+65,91,1614,96,270,cream);
+    box(frame,center,top+16,228,1618,9,10,led);
+    const sign=decal(frame,center,top+291,164,1290,402,art.marquee,true);
+    sign.renderOrder=2;sign.name='美食嘉年华双机灯箱';
+    box(frame,center,top+71,225,404,48,27,plateGold);
+    const digits=canvasTexture(512,72);
+    const score=decal(frame,center,top+71,239,371,42,digits.texture);
+    score.name='共享奖池显示';
+    frame.userData.digits=digits;
+  }
+
+  const wipers=[-WIPER_PIVOT_OFFSET,WIPER_PIVOT_OFFSET].map(x=>{
+    const pivot=new T.Group();
+    frame.add(pivot);
+    pivot.position.set(x,top-L.WIPER_PIVOT_Y,21);
+    rod(pivot,[0,0,0],[0,-board.wiperLength,0],WIPER_RADIUS,silverChrome);
+    return pivot;
+  });
+  for(const bar of board.bars) {
+    const x=bar.x-L.W/2,y=top-(bar.top+bar.bottom)/2;
+    mesh(frame,new T.CapsuleGeometry(bar.radius,bar.bottom-bar.top,4,10),silverChrome,x,y,19);
+  }
+
+  const laneWidth=displays.lanes.width;
+  const laneY=top-L.HOLE_Y-L.HOLE_H/2;
+  const bezelHeight=displays.lcd.height+12;
+  const screenY=laneY+(displays.lanes.height+bezelHeight)/2;
+  box(frame,0,screenY,2,laneWidth,bezelHeight,10,plateGold);
+  const lcdPane=mark(frame,0,screenY,7.6,displays.lcd.width,displays.lcd.height,displays.lcd.texture);
+  lcdPane.name='美食奖盘';
+  const holeWidth=laneWidth/FOOD_HOLE_COUNT;
+  mark(frame,0,laneY,7,laneWidth,displays.lanes.height,displays.lanes.texture);
+  const dividerHeight=L.HOLE_Y+L.HOLE_H-FOOD_HOLE_DIVIDER_TOP;
+  for(let i=1;i<FOOD_HOLE_COUNT;i++) {
+    const x=L.BOARD_LEFT+i*holeWidth-L.W/2;
+    box(frame,x,top-FOOD_HOLE_DIVIDER_TOP-dividerHeight/2,16,4,dividerHeight,17,steel);
+  }
+  const guide=decal(frame,-313,top-410,8,127,40,labels.guide);
+  guide.name='美食图案与连线说明';
+  const shield=new T.Group();frame.add(shield);
+  shield.visible=false;
+  shield.position.set(0,top-L.SPIN_Y,39);
+  const shieldGlow=mesh(shield,new T.PlaneGeometry(L.SPIN_W*1.6,L.SPIN_H*1.8),shared.auraMat.clone(),0,0,-2);
+
+  slab(frame,[[-hw,0],[hw,0],[hw,knee],[fw,front],[-fw,front],[-hw,knee]],0,-15,deckMetal);
+  const plate=new T.Group();frame.add(plate);
+  const pz=pusher.PUSHER_Z;
+  box(plate,0,pz*.5,-105,hw*2,pz,210,deckMetal);
+  box(plate,0,pz-1,0,hw*2,3,3,steel);
+  box(frame,0,pz+pusher.R*.9+.25,pusher.stripperDepth/2,hw*2,pusher.R*1.8-.5,pusher.stripperDepth,deckMetal);
+  for (const side of [-1,1]) {
+    const poly=[[side*(half-16),0],...pusher.wingLip(side),[side*(half-16),front]];
+    slab(frame,poly,pz+12,pz+3,pink);
+    const lip=pusher.wingLip(side);
+    for(let i=0;i<2;i++) rod(frame,[lip[i][0],pz+12,lip[i][1]],[lip[i+1][0],pz+12,lip[i+1][1]],3.2,steel);
+  }
+
+  box(frame,0,(-210+CABINET.pedestalBottom)/2,207,half*2,636,foot+75,cream);
+  const door=decal(frame,0,-534,foot+3,half*2-28,478,art.surface);
+  door.name='橙色检修门';
+  const rim=new T.TorusGeometry(62,9,12,36);
+  mesh(frame,rim,led,115,-502,foot+11);
+  const cup=mesh(frame,new T.CircleGeometry(55,38),blackTrim,115,-502,foot+10);
+  cup.castShadow=false;
+  box(frame,-143,-394,foot+11,76,38,14,plateGold);
+  box(frame,-143,-393,foot+19,54,9,3,blackTrim);
+  box(frame,0,floor-6,(trayBack+trayFront)/2,tray*2+12,12,trayFront-trayBack,deckMetal);
+  box(frame,0,-126,trayFront+3,tray*2+12,113,12,steel);
+  for(const side of [-1,1]) box(frame,side*((tray+half)/2),-130,(trayBack+trayFront)/2,half-tray,110,trayFront-trayBack,coral);
+  const consoleZ=trayFront+47;
+  box(frame,0,-85,consoleZ,half*2,53,100,coral);
+  const control=decal(frame,0,-57,consoleZ,half*2-16,87,labels.counter);
+  control.rotation.x=-Math.PI/2;
+  box(frame,0,-100,consoleZ+51,half*2,7,4,led);
+  const play=mesh(frame,new T.CylinderGeometry(35,41,14,32),cream,230,-49,consoleZ);
+  play.name='落币按钮';
+  const startHalo=mesh(frame,new T.CylinderGeometry(43,43,5,32),led,230,-54,consoleZ);
+  startHalo.castShadow=false;
+  box(frame,0,CABINET.outletHeight+5,trayBack-4,94,30,9,steel);
+  box(frame,0,CABINET.outletHeight,trayBack+1,69,15,6,blackTrim);
+  const outletIndicator=new T.MeshStandardMaterial({color:0xa6efff,emissive:0x28dbde,emissiveIntensity:.16});
+  box(frame,0,CABINET.outletHeight+9,trayBack+5,41,3,3,outletIndicator);
+
+  const animateRewardSpiral=buildFoodRewardSpiral(frame,pusher,compact,coinVisual);
+  const digits=frame.userData.digits;
+  let jackpot;
+  function animate(now,unit) {
+    animateRewardSpiral(now,unit.food.tube);
+    const pool=Math.floor(unit.jackpots.ALL ?? 0);
+    if(digits && pool!==jackpot) {
+      jackpot=pool;
+      const c=digits.ctx;c.fillStyle='#421e33';c.fillRect(0,0,512,72);
+      c.textAlign='center';c.fillStyle='#ffe3bb';c.font='bold 23px sans-serif';c.fillText('共享奖池',101,44);
+      c.font='900 48px monospace';c.fillStyle='#ff876b';c.fillText(String(pool).padStart(4,'0'),329,53);
+      digits.texture.needsUpdate=true;
+    }
+  }
+
+  const exclusions=new Set([...powerPanels,guide,reflection]);
+  mergeStaticCabinetMeshes(frame,exclusions,compact);
+  return {wipers,plate,shield,shieldGlow,outletIndicator,rulePlates:[guide],reflection,powerPanels,
+    lampStrip:{material:led},lcdPane,animate};
 }

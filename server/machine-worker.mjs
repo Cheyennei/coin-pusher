@@ -28,6 +28,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { JackpotBank } from './jackpot-bank.mjs';
 import { importMachineSeed, readMachineState, restoreMachineState, saveMachineState } from './machine-state.mjs';
 import { jackpotContribution } from '../js/jackpots.js';
+import { isFoodPusher } from '../js/service-layout.js';
+import { FoodWheel } from '../js/food-wheel.js';
 
 const {
   SYMBOLS,
@@ -91,6 +93,7 @@ class WorkerMachineUnit {
   constructor(index) {
     this.index = index;
     this.x = machineX(index);
+    this.food=isFoodPusher(index) ? new FoodWheel() : null;
 
     const totals = workerData.totals;
     this.totalInserted = (totals?.tray ?? 0) + (totals?.carried ?? 0);
@@ -126,6 +129,7 @@ class WorkerMachineUnit {
     };
 
     this.pusher = new PusherPhysics({
+      onFrontFall: count => this.pushSfx('front_fall',count),
       onDeckContact: () => this.pushSfx('deck_contact'),
       onCoinCollected: (n) => {
         this.totalCollected += n;
@@ -186,6 +190,19 @@ class WorkerMachineUnit {
         this.touch();
       },
       onEnterHole: (holeIdx, isLit, coin, hx, hy, isOutTriggered = false, duringReward = false) => {
+        if(this.food && coin.foodBall) {
+          const {reward,amount,started}=this.food.settle(holeIdx,coin.foodBonus);
+          const title=reward.kind==='star' && amount ? '集满30星' : reward.name;
+          if(amount) {
+            this.totalRewarded+=amount;
+            this.record('reward',amount,coin.playId,{title});
+          }
+          if(started) this.record('bonus',0,coin.playId,{title:'欢乐小厨房'});
+          this.effects.floatText(hx,hy-12,started?'欢乐小厨房！':amount?`+${amount} 币`:`${title} +1`,'#ffd19e',16);
+          this.pushSfx(amount?'win':'score');
+          this.touch();
+          return;
+        }
         this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx, coin.vy, coin.rot);
 
         if (this.screen.mode === 'stacker' && coin.isFreeStacker) {
@@ -210,7 +227,7 @@ class WorkerMachineUnit {
         }
         this.touch();
       },
-    });
+    }, Boolean(this.food));
     const saved = readMachineState(workerData.stateFile);
     if (saved) restoreMachineState(this, saved);
     else if (workerData.legacy) importMachineSeed(this, workerData.legacy);
@@ -260,9 +277,9 @@ class WorkerMachineUnit {
 
   get hasPendingPlay() {
     const { board, pusher } = this;
-    return (this.spinQueue > 0 && !this.waitingForResume) || this.screen.spinning || this.rewardActive ||
+    return Boolean(this.food?.pending) || (this.spinQueue > 0 && !this.waitingForResume) || this.screen.spinning || this.rewardActive ||
       board.feedQueue.length > 0 || board.coins.length > 0 || pusher.landingQueue.length > 0 ||
-      pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
+      pusher.frontFallCount > 0 || pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
       pusher.coins.some(c => c.z < -pusher.H || c.entryHeight > 0) ||
       pusher.pickupCoins.length > 0 || (pusher.dispenserQueue > 0 && !pusher.outletJammed);
   }
@@ -294,6 +311,11 @@ class WorkerMachineUnit {
   step(dt) {
     const rewardActive = this.rewardActive;
     this.board.update(dt, rewardActive, false);
+    this.food?.update(dt,()=>{
+      if (!this.pusher.tryReleaseFoodReward()) return false;
+      audio.playPayoutEject();
+      return true;
+    });
     this.screen.update(dt, this.pools, null, this.board.remainingRewardCoins());
     if (this.spinQueue > 0 && !this.waitingForResume && !rewardActive &&
         this.startSpin(this.restoredGrid ? null : this.queuedSpins[0], this.restoredGrid)) {
@@ -373,6 +395,14 @@ class WorkerMachineUnit {
   coinAction(action, reserved, playId) {
     this.touch();
     if (action === 'drop') {
+      if(this.food?.inMini && !this.food.free) return {spentCarried:false};
+      if(this.food?.free>0) {
+        this.lastDropAt=Date.now();
+        this.food.launch(true);
+        this.board.spawnCoin('food-free',playId);
+        this.record('free',1,playId);
+        return {spentCarried:false};
+      }
       if (this.screen.mode === 'stacker') {
         if (this.screen.consumeStackerCoin()) {
           this.lastDropAt = Date.now();
@@ -385,7 +415,8 @@ class WorkerMachineUnit {
       this.lastDropAt = Date.now();
       this.totalInserted++;
       this.accrueJackpot();
-      this.board.spawnCoin('normal', playId);
+      this.food?.launch();
+      this.board.spawnCoin(this.food ? 'food' : 'normal',playId);
       this.record(reserved ? 'carried' : 'tray', 1, playId);
       return { spentCarried: Boolean(reserved) };
     }
@@ -468,7 +499,7 @@ class WorkerMachineUnit {
       buf.writeInt16LE(clampI16(r10(c.y)), o); o += 2;
       buf.writeInt16LE(clampI16(r100(c.rot)), o); o += 2;
       buf[o++] = c.isFreeStacker ? 1 : 0;
-      buf[o++] = 0;
+      buf[o++] = c.foodBall ? 1 : 0;
     }
 
     buf.writeUInt16LE(pcList.length, o); o += 2;
@@ -558,6 +589,7 @@ class WorkerMachineUnit {
 
     return {
       pools: this.pools,
+      ...(this.food ? {food:this.food.snapshot()} : {}),
       jp: this.jackpots.display(),
       st: [
         this.totalInserted, this.totalCollected, this.totalRewarded, this.totalSideLost,
@@ -671,6 +703,7 @@ const STEP = 1 / 30;
 const physicsTimer = setInterval(() => {
   const now = Date.now();
   if (!unit.isAwake(now)) {
+    if(occupantId!==null) unit.food?.advance(Math.min(.1,Math.max(0,(now-lastPhysicsAt)/1000)));
     lastPhysicsAt = now;
     acc = 0;
     return;

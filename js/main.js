@@ -1,6 +1,8 @@
 import { ArcadeHall } from './hall.js';
 import { SYMBOLS, MAGICIAN_INDEX, POOL_MAX, MACHINE_COUNT, machineX, machineShouldRun } from './config.js';
 import { MachineView } from './scene.js';
+import { isFoodPusher } from './service-layout.js';
+import { FoodWheel } from './food-wheel.js';
 import { audio } from './audio.js';
 import { EffectsLayer, BoardPhysics, PusherPhysics } from './physics.js';
 import { CenterScreen } from './screen.js';
@@ -16,6 +18,7 @@ class MachineUnit {
     this.game = game;
     this.index = index;
     this.x = machineX(index);
+    this.food=isFoodPusher(index) ? new FoodWheel() : null;
 
     this.totalInserted = 0;
     this.totalCollected = 0;
@@ -35,7 +38,8 @@ class MachineUnit {
     this.effects = new EffectsLayer();
 
     this.pusher = new PusherPhysics({
-      onDeckContact: () => audio.playCoinClink(),
+      onFrontFall: count => { if (this.isActive) audio.playFrontFall(count); },
+      onDeckContact: () => audio.playDeckLanding(),
       onCoinCollected: (n) => {
         this.totalCollected += n;
       },
@@ -72,6 +76,15 @@ class MachineUnit {
         this.spinQueue++;
       },
       onEnterHole: (holeIdx, isLit, coin, hx, hy, isOutTriggered = false, duringReward = false) => {
+        if(this.food && coin.foodBall) {
+          const {reward,amount,started}=this.food.settle(holeIdx,coin.foodBonus);
+          this.totalRewarded+=amount;
+          this.effects.floatText(hx,hy-12,started?'欢乐小厨房！':amount?`+${amount} 币`:`${reward.name} +1`,'#ffd19e',16);
+          if(started) this.toast('欢乐小厨房开启 · 5 颗免费球');
+          if(amount) audio.playWin(); else audio.playHoleScore();
+          if(this.isActive) game.updateModeUI(this.screen.mode);
+          return;
+        }
         // 穿过下方图案通道后，从哪落下去就精准垂直落到下方推盘完全对应的横坐标位置！
         this.pusher.dropCoinFromTop(coin.x, coin.isFreeStacker ? 'silver' : 'gold', coin.vx, coin.vy, coin.rot);
 
@@ -97,7 +110,7 @@ class MachineUnit {
           }
         }
       },
-    });
+    }, Boolean(this.food));
   }
 
   get isActive() {
@@ -114,9 +127,9 @@ class MachineUnit {
 
   get hasPendingPlay() {
     const { board, pusher } = this;
-    return this.spinQueue > 0 || this.screen.spinning || this.rewardActive ||
+    return Boolean(this.food?.pending) || this.spinQueue > 0 || this.screen.spinning || this.rewardActive ||
       board.feedQueue.length > 0 || board.coins.length > 0 || pusher.landingQueue.length > 0 ||
-      pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
+      pusher.frontFallCount > 0 || pusher.intakeCoins.length > 0 || pusher.fallingCoins.length > 0 ||
       pusher.coins.some(c => c.z < -pusher.H || c.entryHeight > 0) ||
       pusher.pickupCoins.length > 0 || (pusher.dispenserQueue > 0 && !pusher.outletJammed);
   }
@@ -132,6 +145,11 @@ class MachineUnit {
     // 判断当前是否处于奖励流程（连线展示、横幅吐币、钉板奖励币下落或小游戏局 -> 奖励期间图案不 +1，且 BONUS SPIN 停靠最右边！）
     const rewardActive = this.rewardActive;
     this.board.update(dt, rewardActive, compact);
+    this.food?.update(dt,()=>{
+      if (!this.pusher.tryReleaseFoodReward()) return false;
+      audio.playPayoutEject();
+      return true;
+    });
     // 奖励币从右上角出币口出来时立即扣除（直接绑定 payoutQueue）
     this.screen.update(dt, this.pools, this.jackpots, this.board.remainingRewardCoins());
 
@@ -223,6 +241,11 @@ class MachineUnit {
 
     if (snap.meta) {
       const m = snap.meta;
+      if(this.food && m.food) {
+        const changed=this.food.last?.id!==m.food.last?.id || this.food.free!==m.food.free || this.food.inMini!==m.food.inMini;
+        this.food.restore(m.food);
+        if(changed && this.isActive) this.game.updateModeUI(this.screen.mode);
+      }
       for (let i = 0; i < 8; i++) this.pools[i] = m.pools[i];
       this.jackpots.JP1 = m.jp[0];
       this.jackpots.JP2 = m.jp[1];
@@ -251,7 +274,7 @@ class MachineUnit {
         b.outWarmup = m.bd.outPhase === 'warning' ? 1 : 0;
         b.outPaused = m.bd.outPhase === 'paused';
         b.outDangerHoles = new Set(m.bd.out);
-        for (let i = 0; i < 8; i++) b.holeFlash[i] = (m.bd.hf[i] || 0) / 100;
+        for (let i = 0; i < b.holeCount; i++) b.holeFlash[i] = (m.bd.hf[i] || 0) / 100;
       }
 
       if (m.sc) {
@@ -366,6 +389,7 @@ class MachineUnit {
       const ty = view.getInt16(o + 4, true) / 10;
       const trot = view.getInt16(o + 6, true) / 100;
       const isFree = view.getUint8(o + 8) === 1;
+      const foodBall=view.getUint8(o+9)===1;
       o += 10;
       let c = this._bcMap.get(id);
       if (c && Math.hypot(tx - c.x, ty - c.y) < 160) {
@@ -373,6 +397,7 @@ class MachineUnit {
       } else {
         c = { x: tx, y: ty, rot: trot, tx, ty, trot, isFreeStacker: isFree };
       }
+      c.foodBall=foodBall;
       nextBcMap.set(id, c);
       nextBcArr[i] = c;
     }
@@ -553,7 +578,7 @@ class CoinPusherGame {
     // 三连机：三台机器各自独立运行，当前入座的那一台为 active
     this.sharedJackpots = { ...JACKPOT_BASE };
     this.units = Array.from({ length: MACHINE_COUNT }, (_, i) => new MachineUnit(this, i));
-    this.active = this.units[Math.floor(MACHINE_COUNT / 2)];
+    this.active = this.units[1];
 
     this.view = new MachineView(this.canvas, this);
     this.hall = new ArcadeHall(this);
@@ -594,14 +619,15 @@ class CoinPusherGame {
   playCloudSfx(name, arg) {
     switch (name) {
       case 'drop': audio.playDrop(); break;
-      case 'deck_contact': audio.playCoinClink(); break;
+      case 'deck_contact': audio.playDeckLanding(); break;
+      case 'front_fall': audio.playFrontFall(arg); break;
       case 'payout': audio.playPayoutEject(); break;
       case 'spin': audio.playBonusSpin(); break;
       case 'score': audio.playHoleScore(); break;
       case 'win': audio.playWin(); break;
       case 'jackpot': audio.playJackpot(); break;
       case 'mary_out': audio.playMaryOut(); break;
-      case 'collect': audio.playCoinCollected(); break;
+      case 'collect': audio.playCoinCollected(true); break;
       case 'reel_stop': audio.playReelStop(arg || 0); break;
       case 'mary_tick': audio.playMaryTick(); break;
       case 'stack_add': audio.playStackAdd(arg || 1); break;
@@ -656,6 +682,7 @@ class CoinPusherGame {
 
     if (leaveBtn) {
       leaveBtn.textContent = this.hall?.seatIndex !== null ? '起身离座' : '退出围观';
+      leaveBtn.title = leaveBtn.textContent + '（E）';
     }
 
     if (switcher) {
@@ -675,7 +702,8 @@ class CoinPusherGame {
           btn.classList.toggle('mine', isMine);
           btn.classList.toggle('occupied', Boolean(occ));
           btn.classList.toggle('hot', hot);
-          const label = `${idx + 1}号·${who}${hot ? '🔥' : u.machineAwake ? '' : ' · 休眠'}`;
+          const machine=isFoodPusher(idx) ? `${idx+1}号美食嘉年华` : `${idx+1}号`;
+          const label = `${machine}·${who}${hot ? '🔥' : u.machineAwake ? '' : ' · 休眠'}`;
           if (btn.textContent !== label) btn.textContent = label;
         });
       }
@@ -704,6 +732,8 @@ class CoinPusherGame {
   /** 入座或围观后切换到对应机台：HUD、模式提示、雨刷按钮、3D 视图都跟随该机台 */
   setActiveUnit(index) {
     this.active = this.units[index];
+    document.getElementById('machine-title').textContent=isFoodPusher(index)
+      ? `美食嘉年华 · ${index+1} 号` : 'MAGIC CIRCUS · 3D 推币机';
     this.collecting = false;
     this.collectTimer = 0;
     this.autoDrop = false;
@@ -863,7 +893,13 @@ class CoinPusherGame {
       btnSound.textContent = on ? '🔊 音效' : '🔇 静音';
     });
 
-    btnRules.addEventListener('click', () => rulesModal.classList.remove('hidden'));
+    btnRules.addEventListener('click', () => {
+      const food=Boolean(this.active.food);
+      document.getElementById('rules-title').textContent=food?'美食嘉年华 · 玩法规则':'大魔术师 · 玩法规则';
+      document.getElementById('food-rules').hidden=!food;
+      document.getElementById('circus-rules').hidden=food;
+      rulesModal.classList.remove('hidden');
+    });
     btnCloseRules.addEventListener('click', () => rulesModal.classList.add('hidden'));
     rulesModal.addEventListener('click', (e) => {
       if (e.target === rulesModal) rulesModal.classList.add('hidden');
@@ -890,7 +926,7 @@ class CoinPusherGame {
     }
 
     window.addEventListener('keydown', (e) => {
-      if (!this.hall.playing || document.getElementById('plate-dialog').open) return;
+      if (!this.hall.playing || !this.hall.canMouseLook || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       if (e.code === 'Space' && e.target.closest?.('#btn-collect')) return;
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
@@ -980,8 +1016,21 @@ class CoinPusherGame {
 
   tryDropCoin() {
     if (!this.hall.playing || this.isSpectating) return;
+    const food=this.active.food;
+    if(food?.inMini && !food.free) {
+      this.showToast('免费球正在落下，稍候结算。');
+      return;
+    }
+    if (this.cloudMode || this.pusher.trayCount || this.hall.carriedCoins || food?.free || this.screen.mode === 'stacker') this.hall.hand.use(food?'ball':'pay');
     if (this.cloudMode) {
       this.hall.network.sendCmd(this.active.index, 'drop');
+      return;
+    }
+    if(food?.free>0) {
+      this.active.lastDropAt=performance.now();
+      food.launch(true);
+      this.board.spawnCoin('food-free');
+      this.updateModeUI(this.screen.mode);
       return;
     }
     if (this.screen.mode === 'stacker') {
@@ -1011,7 +1060,8 @@ class CoinPusherGame {
     this.active.accrueJackpot();
     this.active.lastDropAt = performance.now();
 
-    this.board.spawnCoin('normal');
+    food?.launch();
+    this.board.spawnCoin(food?'food':'normal');
   }
 
   onUnfundedDrop(index) {
@@ -1030,6 +1080,17 @@ class CoinPusherGame {
     if (!badge || !tip) return;
 
     badge.className = 'mode-badge';
+    const food=this.active.food;
+    document.getElementById('side-jackpots').hidden=Boolean(food);
+    document.querySelector('#btn-auto .btn-title').textContent=food ? '自动发球' : '自动投币';
+    if(food) {
+      const mini=food.free>0 || food.inMini>0;
+      badge.textContent=mini ? '欢乐小厨房 · 美食奖励翻倍' : '主游戏 · 美食落球转盘';
+      tip.textContent=mini ? `还可发射 ${food.free} 颗免费球。进洞按屏幕下方标示结算。` :
+        '球落洞后按洞口当时显示的奖励结算。集满 30 星发 30 币，集满 10 个头像开启欢乐小厨房。奖励币沿右侧黄色螺旋滑道落到推盘。';
+      dropBtnTitle.textContent=food.free ? `发射免费球 · ${food.free}` : food.inMini ? '等待免费球落洞' : '发射球';
+      return;
+    }
     if (mode === 'slot') {
       badge.textContent = '主游戏 · 推币抽奖';
       tip.textContent = '硬币从右上轨道滚入双刷（按 W 键切换摇摆/固定）；下方每次随机亮 2 个灯（可相同），命中图案 +1 后间隔 0.2 秒再亮起下一组图案（奖励期间图案不 +1）；每盏亮灯独立有 15% 概率成为 OUT，同一图案只抽一次。先黄灯预警 1.5 秒，红灯后新投的普通币命中该图案才清零。';
@@ -1063,8 +1124,9 @@ class CoinPusherGame {
     document.getElementById('ui-won').textContent = this.totalCollected;
     const lostEl = document.getElementById('ui-lost');
     if (lostEl) lostEl.textContent = this.totalSideLost;
-    document.getElementById('ui-payout').textContent = this.board.payoutQueue;
-    document.getElementById('ui-spins').textContent = this.spinQueue;
+    document.getElementById('ui-payout').textContent = this.active.food?.pending ?? this.board.payoutQueue;
+    document.getElementById('ui-spin-label').textContent=this.active.food ? '免费球' : '待转 SPIN';
+    document.getElementById('ui-spins').textContent = this.active.food?.free ?? this.spinQueue;
     const jamEl = document.getElementById('ui-jam');
     if (jamEl) {
       // 机内已出币但还没能掉进币槽的币（出币口被币堆堵住时会在这里排队）
@@ -1140,6 +1202,7 @@ class CoinPusherGame {
       const isActive = playing && unit === this.active;
       if (!isActive) unit.lastDropAt = -Infinity;
       unit.machineAwake = machineShouldRun(unit.hasPendingPlay, isActive, unit.lastDropAt, now);
+      if(isActive && !unit.machineAwake) unit.food?.advance(dt);
       if (!unit.machineAwake) continue;
       if (isActive) {
         unit.update(dt, compact);
@@ -1169,7 +1232,7 @@ class CoinPusherGame {
         this.updateHUD();
         const power = document.getElementById('machine-power');
         power.hidden = this.active.machineAwake;
-        const label = this.isSpectating ? '机台休眠' : '休眠 · 投币启动';
+        const label = this.isSpectating ? '机台休眠' : this.active.food ? '休眠 · 发球启动' : '休眠 · 投币启动';
         if (power.textContent !== label) power.textContent = label;
       }
       if (this.cloudMode) this.updateCloudUI();

@@ -4,6 +4,7 @@ export const ACTIVITY_GAMES = {
   derby: '黄金皇家赛马机',
   drop: '超级落球大转盘',
   lottery: '星光彩票售卖机',
+  stack: '汉堡叠叠乐',
 };
 
 export const activityDay = at => Math.floor((at + CHINA_OFFSET_MS) / DAY_MS);

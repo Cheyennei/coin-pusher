@@ -1,3 +1,4 @@
+import { blockPart, recolorPart, DEFAULT_JACKET } from './avatar-blocks.js';
 import { batchDecorations } from './mesh-batching.js';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { SERVICE, SCRATCH_TABLES } from './service-layout.js';
@@ -6,15 +7,13 @@ import { makeHorseDerbyTable } from './derby-world.js';
 import { makeMonsterDropMachine } from './drop-world.js';
 import { makePinballMachine } from './pinball-world.js';
 import { makeLotteryMachine } from './lottery-world.js';
+import { makeStackMachine } from './stack-world.js';
 
 const MACHINE_XS = Array.from({ length: MACHINE_COUNT }, (_, i) => machineX(i));
 
 const cube = new T.BoxGeometry(1, 1, 1);
 const round = new T.CylinderGeometry(1, 1, 1, 16);
 const oval = new T.SphereGeometry(.5, 16, 10);
-const capsule = new T.CapsuleGeometry(.5, 1, 4, 10);
-const mobileOval = new T.SphereGeometry(.5, 10, 7);
-const mobileCapsule = new T.CapsuleGeometry(.5, 1, 3, 8);
 const materials = new Map();
 const lightMaterials = new Map();
 
@@ -108,98 +107,59 @@ function runner() {
   });
 }
 
-export function makeAvatar(parent, jacket = 0xb64c39) {
-  const bodyPart = (group,...args) => part(group,parent.userData.compact ? mobileOval : oval,...args);
-  const padded = (group,...args) => part(group,parent.userData.compact ? mobileCapsule : capsule,...args);
-  const root = new T.Group(), hips = new T.Group(), chest = new T.Group(), head = new T.Group();
+const avatarShadowGeometry=new T.CircleGeometry(170,24);
+const avatarShadowMaterial=new T.MeshBasicMaterial({color:0x0a0a12,transparent:true,opacity:.28,depthWrite:false});
+
+export function makeAvatar(parent,jacket=DEFAULT_JACKET) {
+  const root=new T.Group(), hips=new T.Group(), chest=new T.Group(), head=new T.Group();
   parent.add(root);
   root.add(hips);
   hips.add(chest);
   chest.add(head);
-  head.position.set(0,382,-9);
-  const ivory=0xd9d9cb, ribbing=0x212a38, denim=0x263247, seam=0x40526b;
-  const hair=0x261c21, hairGloss=0x3b2930, skin=0xbf8769;
   const jacketParts=[];
-  function cloth(group,x,y,z,w,h,d) {
-    jacketParts.push(bodyPart(group,jacket,x,y,z,w,h,d));
+  const part=(group,kind,x,y,z,w,h,d) => {
+    const mesh=blockPart(group,kind,jacket,x,y,z,w,h,d);
+    if (['torso','upperArm','forearm'].includes(kind)) jacketParts.push([mesh,kind]);
+  };
+  part(chest,'torso',0,188,0,302,380,166);
+  head.position.set(0,378,0);
+  part(head,'head',0,119,-3,235,235,215);
+  part(head,'cap',0,231,0,244,54,224);
+  part(head,'cap',0,212,-124,210,18,56);
+
+  const limbs=[];
+  for (const side of [-1,1]) {
+    const hip=new T.Group(), knee=new T.Group(), shoulder=new T.Group(), elbow=new T.Group();
+    hips.add(hip); hip.add(knee); chest.add(shoulder); shoulder.add(elbow);
+    hip.position.x=side*77;
+    knee.position.y=-249;
+    shoulder.position.set(side*201,365,0);
+    elbow.position.y=-172;
+    part(hip,'denim',0,-122,0,145,250,155);
+    part(knee,'denim',0,-114,0,140,234,148);
+    part(knee,'boot',0,-241,-15,145,60,186);
+    part(shoulder,'upperArm',0,-83,0,98,178,128);
+    part(elbow,'forearm',0,-80,0,94,166,119);
+    limbs.push({side,hip,knee,shoulder,elbow});
   }
-  bodyPart(hips,denim,0,0,0,219,122,133);
-  cloth(chest,0,161,0,278,287,153);
-  cloth(chest,0,75,0,231,128,140);
-  bodyPart(chest,ribbing,0,36,0,231,37,137);
-  bodyPart(chest,ribbing,0,274,-2,135,67,112);
-  bodyPart(chest,ivory,0,238,-68,78,84,18);
-  bodyPart(chest,skin,0,301,-2,82,112,85);
-  box(chest,0x827c6d,0,134,-76,5,144,4);
-  box(chest,0xe3c498,4,197,-78,9,21,6);
-  for(const sign of [-1,1]){
-    const pocket=box(chest,ribbing,sign*66,113,-66,6,52,6);
-    pocket.rotation.z=sign*.43;
-  }
-  bodyPart(chest,ivory,0,188,76,87,13,3);
-  bodyPart(chest,ivory,0,168,72,53,8,3);
-  bodyPart(head,skin,0,0,-4,154,185,143);
-  bodyPart(head,skin,0,-28,-24,132,115,124);
-  bodyPart(head,hair,0,26,26,161,143,105);
-  const sweep=bodyPart(head,hair,-4,64,-8,168,78,142);
-  sweep.rotation.z=-.19;
-  bodyPart(head,hairGloss,-22,75,-16,109,38,124).rotation.z=-.22;
-  bodyPart(head,hair,49,40,-47,66,71,73).rotation.z=.55;
-  for(const sign of [-1,1]){
-    bodyPart(head,skin,sign*76,-3,-1,27,46,33);
-    bodyPart(head,0xa96557,sign*79,-6,-9,13,25,20);
-    bodyPart(head,ivory,sign*34,4,-66,24,13,10);
-    bodyPart(head,0x302931,sign*34,4,-71,10,11,6);
-    bodyPart(head,hair,sign*33,22,-64,23,6,7).rotation.z=sign*-.1;
-  }
-  bodyPart(head,skin,0,-16,-72,24,33,22);
-  bodyPart(head,0x8f5152,0,-43,-69,34,7,5);
-  bodyPart(head,0xe7bd83,81,-19,-10,12,15,13);
-  const legs=[], knees=[], arms=[], elbows=[];
-  for (const sign of [-1,1]) {
-    const leg=new T.Group(), knee=new T.Group(), arm=new T.Group(), elbow=new T.Group();
-    hips.add(leg); chest.add(arm); leg.add(knee); arm.add(elbow);
-    leg.position.set(sign*56,-15,0);
-    knee.position.y=-216;
-    arm.position.set(sign*122,252,0);
-    elbow.position.y=-116;
-    arm.rotation.z=sign*.13;
-    padded(leg,denim,0,-105,0,104,113,111);
-    padded(knee,denim,0,-99,0,83,109,88);
-    bodyPart(knee,seam,0,-54,-38,40,74,11);
-    bodyPart(knee,ivory,0,-210,-20,99,38,147);
-    bodyPart(knee,0x343c46,0,-194,-22,95,55,147);
-    bodyPart(knee,ribbing,0,-222,-20,101,13,145);
-    for(let lace=0;lace<3;lace++) box(knee,ivory,0,-174+lace*3,-44+lace*9,38,3,5);
-    cloth(arm,0,-52,0,99,155,108);
-    cloth(elbow,0,-49,-3,79,124,86);
-    bodyPart(elbow,ribbing,0,-105,-4,65,29,71);
-    bodyPart(elbow,skin,0,-134,-7,57,60,63);
-    bodyPart(elbow,skin,-sign*19,-126,-21,25,37,28);
-    legs.push(leg); knees.push(knee); arms.push(arm); elbows.push(elbow);
-  }
-  const shadow = new T.Mesh(new T.CircleGeometry(145, 20), new T.MeshBasicMaterial({
-    color:0x0a0a12, transparent:true, opacity:.35, depthWrite:false,
-  }));
+  const shadow=new T.Mesh(avatarShadowGeometry,avatarShadowMaterial);
   shadow.rotation.x=-Math.PI/2;
-  shadow.position.y=9;
-  shadow.scale.y=.66;
+  shadow.position.y=6;
+  shadow.scale.y=.68;
   root.add(shadow);
-  return { root, pickRoot: hips, setJacket(color) {
-    if(!materials.has(color)) materials.set(color,new T.MeshStandardMaterial({color,roughness:.65}));
-    for(const mesh of jacketParts) mesh.material=materials.get(color);
-  }, pose(stride, sit) {
-    const step=Math.abs(stride);
-    hips.position.y=463-19*sit+step*13;
-    chest.rotation.set(.06*step+.17*sit,stride*.07, -.045*stride);
-    head.rotation.y=-.09*stride;
-    shadow.material.opacity=.34-.16*sit;
-    for(let i=0;i<2;i++){
-      const swing=(i ? -stride : stride)*(1-sit);
-      legs[i].rotation.x=.52*swing+1.48*sit;
-      knees[i].rotation.x=-.68*Math.max(0,-swing)-1.48*sit;
-      arms[i].rotation.x=-.48*swing+.51*sit;
-      elbows[i].rotation.x=.20+.24*step+.72*sit;
+  return {root,pickRoot:hips,setJacket(color) {
+    for (const [mesh,kind] of jacketParts) recolorPart(mesh,kind,color);
+  },pose(stride,sit) {
+    const walk=stride*(1-sit);
+    hips.position.y=520-76*sit+Math.abs(walk)*8;
+    chest.rotation.set(.09*sit,walk*.045,0);
+    head.rotation.y=-walk*.045;
+    for (const {side,hip,knee,shoulder,elbow} of limbs) {
+      const swing=side*walk;
+      hip.rotation.x=.52*swing+1.46*sit;
+      knee.rotation.x=-.34*Math.max(0,-swing)-1.46*sit;
+      shoulder.rotation.x=-.48*swing+.40*sit;
+      elbow.rotation.x=.08+.12*Math.abs(walk)+.68*sit;
     }
   }};
 }
@@ -482,6 +442,7 @@ function glow(parent, map, color, x, y, z, width, height, opacity, onFloor = fal
 }
 
 function buildScratchCafe(room, obstacles) {
+  const tables=[];
   const brass=0xae825b, frame=0x282d30, upholstery=0x774359;
   const scratchMat=print(640,360,(c,w,h)=>{
     c.fillStyle='#285449';c.fillRect(0,0,w,h);
@@ -494,6 +455,7 @@ function buildScratchCafe(room, obstacles) {
   },2);
   for (const station of SCRATCH_TABLES) {
     const table=new T.Group();
+    tables.push(table);
     table.position.set(station.x,0,station.z);
     room.add(table);
     cylinder(table,frame,0,22,0,220,38,220);
@@ -532,6 +494,7 @@ function buildScratchCafe(room, obstacles) {
   },2);
   const centerZ=(SCRATCH_TABLES[0].z+SCRATCH_TABLES[SCRATCH_TABLES.length-1].z)/2;
   panel(room,sign,-HALL.halfWidth+117,1440,centerZ,720,180).rotation.y=Math.PI/2;
+  return tables;
 }
 
 function buildHallLighting(room, machines, wall, ceiling, floorZ) {
@@ -856,7 +819,7 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
       c.fillRect(x,y,12,6); c.fillRect(x-2,y+3,16,2);c.fillRect(x-2,y+6,2,2);c.fillRect(x+10,y+6,2,2);
     }
   }));
-  for(const [i,x] of [-halfWidth+620,halfWidth-620].entries()){
+  for(const [i,x] of [-halfWidth+620].entries()){
     arcadeProp(room,x,propZ,i%2?0x3f897f:0x823b66,screens[i],['星海舰队','天际巡航'][i]);
     obstacles.push({x,z:propZ+42.25,w:548,d:524.5});
   }
@@ -881,10 +844,12 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
   const kiosk=makeDepositKiosk(room,deposit);
   const serviceCounter=makeServiceCounter(room,counter);
   const derbyTable=makeHorseDerbyTable(room,obstacles,derby,compact);
+  if (derbyTable.trendObstacle) obstacles.push(derbyTable.trendObstacle);
   const dropMachine=makeMonsterDropMachine(room,obstacles,dropStation,compact);
   const pinballMachine=makePinballMachine(room,obstacles,pinballStation,compact);
   const lotteryMachine=makeLotteryMachine(room,obstacles,SERVICE.lottery);
-  buildScratchCafe(room,obstacles);
+  const stackMachine=makeStackMachine(room,obstacles,SERVICE.stack);
+  const scratchTables=buildScratchCafe(room,obstacles);
   buildHallLighting(room,MACHINE_XS,backWallZ,ceilingY,stoolDepth+180);
   for (const station of [deposit,counter]) {
     const sin=Math.sin(station.yaw), cos=Math.cos(station.yaw);
@@ -894,5 +859,5 @@ export function buildHall(scene, floorY, stoolDepth, compact = false) {
       d:Math.abs(sin)*station.width+Math.abs(cos)*station.depth});
   }
   batchDecorations(room);
-  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,dropMachine,pinballMachine,lotteryMachine,entrance};
+  return {room,avatar,seats,obstacles,kiosk,serviceCounter,derbyTable,dropMachine,pinballMachine,lotteryMachine,stackMachine,scratchTables,entrance};
 }

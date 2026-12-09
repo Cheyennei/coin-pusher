@@ -1,6 +1,9 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import { BOARD_COIN_RADIUS, CABINET, HALL, LAYOUT as L } from './config.js';
-import { buildCabinet, decal } from './cabinet.js';
+import { buildCabinet, buildFoodPusher, decal } from './cabinet.js';
+import { FOOD_PUSHER_INDEX, isFoodPusher } from './service-layout.js';
+import { paintFoodHoles, paintFoodWheel } from './food-cabinet-art.js';
+import { FOOD_TURN_MS } from './food-wheel.js';
 import { paintLanes, paintShield } from './cabinet-art.js';
 import { canvasTexture, studioReflections } from './cabinet-textures.js';
 
@@ -15,6 +18,7 @@ function display(width, height, scale = 2) {
 }
 
 let sharedCoinVisual = null;
+let sharedFoodBall=null;
 function getCoinVisual(thickness, compact) {
   if (sharedCoinVisual) return sharedCoinVisual;
   const segments = compact ? 20 : 32;
@@ -128,17 +132,32 @@ class CoinMeshes {
 class UnitView {
   constructor(scene, unit, compact, index = 0) {
     this.unit = unit;
+    this.foodTheme = isFoodPusher(index);
     this.group = new T.Group();
     this.group.position.set(unit.x, 0, HALL.machineZ);
     scene.add(this.group);
     // 手机与桌面统一采用 2× 高清动态屏贴图（配合脏检查与帧率节流，放大依然清晰锐利）
     const scale = 2;
     this.displays = {
-      lcd: display(L.SCREEN_W + 24, L.SCREEN_H + 24, scale),
+      lcd: this.foodTheme
+        ? display(L.BOARD_RIGHT - L.BOARD_LEFT - 12, 416, scale)
+        : display(L.SCREEN_W + 24, L.SCREEN_H + 24, scale),
       lanes: display(L.BOARD_RIGHT - L.BOARD_LEFT, L.HOLE_H + 8, scale),
       shield: display(L.SPIN_W + 12, L.SPIN_H + 12, scale),
     };
-    this.parts = buildCabinet(this.group, unit.board, unit.pusher, this.displays, compact);
+    if(this.foodTheme) {
+      this.parts=buildFoodPusher(this.group,unit.board,unit.pusher,this.displays,compact,index===FOOD_PUSHER_INDEX,getCoinVisual(unit.pusher.H,compact));
+      sharedFoodBall ??= {
+        geometry:new T.SphereGeometry(BOARD_COIN_RADIUS*.89,18,12),
+        material:new T.MeshStandardMaterial({color:0xff755f,roughness:.31,metalness:.04})
+      };
+      this.foodBalls=new T.InstancedMesh(sharedFoodBall.geometry,sharedFoodBall.material,128);
+      this.foodBalls.count=0;
+      this.foodBalls.frustumCulled=false;
+      this.foodBalls.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      this.foodBallMatrix=new T.Matrix4();
+      this.group.add(this.foodBalls);
+    } else this.parts=buildCabinet(this.group,unit.board,unit.pusher,this.displays,compact);
     this.fx = display(L.W, 740, 1);
     this.fxPlane = decal(this.group, 0, CABINET.boardTop - 370, 45, L.W, 740, this.fx.texture, true);
     // 动静分离：动态币（钉板/推盘/落币）每帧更新；静态币（币槽）仅在币数变化或滑落动画时重建，消除千枚静止币每帧矩阵开销！
@@ -152,12 +171,28 @@ class UnitView {
     this.lastRender = -Infinity;
   }
 
-  updateDisplays() {
+  updateDisplays(now) {
     const {board,screen,pools,jackpots,pusher,totalCollected,spinQueue,effects} = this.unit;
     const {lcd,lanes,shield} = this.displays;
+    const food=this.unit.food;
+    if(food) {
+      if(this.lastFoodHit!==food.last?.id) {
+        this.lastFoodHit=food.last?.id;
+        this.foodHitAt=now;
+      }
+      paintFoodWheel(lcd.ctx,lcd.width,lcd.height,food,1-(now-this.foodHitAt)/1400);
+      lcd.texture.needsUpdate=true;
+      const stamp=[Math.floor(food.clock/FOOD_TURN_MS),food.free>0||food.inMini>0].join('/');
+      if(stamp!==this.lastLanesKey) {
+        this.lastLanesKey=stamp;
+        paintFoodHoles(lanes.ctx,lanes.width,lanes.height,food,true);
+        lanes.texture.needsUpdate=true;
+      }
+    } else {
     lcd.ctx.save();
     lcd.ctx.translate(12-L.SCREEN_X,12-L.SCREEN_Y);
     screen.render(lcd.ctx,pools,jackpots,{
+      foodTheme:this.foodTheme,
       credits: pusher.trayCount,
       totalCollected,
       spinQueue,
@@ -179,7 +214,7 @@ class UnitView {
       lanes.ctx.fillRect(0,0,lanes.width,lanes.height);
       lanes.ctx.save();
       lanes.ctx.translate(-L.BOARD_LEFT,4-L.HOLE_Y);
-      paintLanes(lanes.ctx, board);
+      paintLanes(lanes.ctx,board,screen.drawIcon);
       lanes.ctx.restore();
       lanes.texture.needsUpdate=true;
     }
@@ -192,6 +227,7 @@ class UnitView {
       paintShield(shield.ctx,board);
       shield.texture.needsUpdate=true;
     }
+    }
 
     this.fxPlane.visible = effects.particles.length + effects.texts.length > 0;
     if (this.fxPlane.visible) {
@@ -201,7 +237,7 @@ class UnitView {
     }
   }
 
-  render(now, displayInterval, updateInterval) {
+  render(now, displayInterval, updateInterval, detailed) {
     if (now - this.lastRender < updateInterval) return;
     this.lastRender = now;
     const {board:b,pusher:p, machineAwake: awake} = this.unit;
@@ -212,10 +248,12 @@ class UnitView {
       this.parts.lampStrip.material.emissiveIntensity = awake ? .85 : 0;
       this.parts.shieldGlow.visible = awake;
     }
-    if (powerChanged || (awake && now-this.lastDisplay >= displayInterval)) {
-      this.updateDisplays();
+    if (this.foodTheme) this.parts.lcdPane.material.color.setScalar(awake || detailed ? 1 : .44);
+    if (powerChanged || ((awake || this.foodTheme&&detailed) && now-this.lastDisplay >= displayInterval)) {
+      this.updateDisplays(now);
       this.lastDisplay=now;
     }
+    this.parts.animate?.(now,this.unit);
     for (const arm of this.parts.wipers) arm.rotation.z=b.wiperAngle;
     this.parts.plate.position.z=p.pusherY;
     this.parts.shieldGlow.material.opacity = b.spinFlash > 0 ? .94 : .36 + .22 * Math.sin(b.ledPhase*8);
@@ -226,8 +264,18 @@ class UnitView {
     const coins=this.coins;
     coins.begin(b.coins.length+p.coins.length+
       p.intakeCoins.length+p.fallingCoins.length+p.pickupCoins.length);
+    let balls=0;
     for (const c of b.coins) {
-      coins.add(c.x-L.W/2, CABINET.boardTop-c.y, p.R, Math.PI/2, c.rot, 0, c.isFreeStacker);
+      if(c.foodBall && this.foodBalls) {
+        if(balls<this.foodBalls.instanceMatrix.count) {
+          this.foodBallMatrix.makeTranslation(c.x-L.W/2,CABINET.boardTop-c.y,p.R);
+          this.foodBalls.setMatrixAt(balls++,this.foodBallMatrix);
+        }
+      } else coins.add(c.x-L.W/2, CABINET.boardTop-c.y, p.R, Math.PI/2, c.rot, 0, c.isFreeStacker);
+    }
+    if(this.foodBalls) {
+      this.foodBalls.count=balls;
+      if(balls) this.foodBalls.instanceMatrix.needsUpdate=true;
     }
     for (const c of p.coins) {
       const entryTilt = c.entryHeight ? Math.PI / 2 * T.MathUtils.clamp(
@@ -385,12 +433,20 @@ export class MachineView {
       hall.updateCamera();
       hall.camera.updateMatrixWorld();
       this.activeView.group.updateWorldMatrix(true,true);
-      pointer.set(2*(event.clientX-rect.left)/rect.width-1, 1-2*(event.clientY-rect.top)/rect.height);
+      if (hall.mouseLocked) pointer.set(0,0);
+      else pointer.set(2*(event.clientX-rect.left)/rect.width-1, 1-2*(event.clientY-rect.top)/rect.height);
       ray.setFromCamera(pointer,hall.camera);
       return ray.intersectObjects(this.parts.rulePlates,false)[0]?.object;
     };
     const pointers = new Map();
     let tap = false;
+    this.canvas.addEventListener('wheel',e=>{
+      const hall=this.game.hall;
+      if (!hall?.playing || !hall.canMouseLook) return;
+      e.preventDefault();
+      const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? this.canvas.clientHeight : 1;
+      hall.adjustMachineZoom(Math.exp(-T.MathUtils.clamp(e.deltaY*unit,-480,480)*.0018));
+    },{passive:false});
     this.cancelGesture = () => {
       const ids = [...pointers.keys()];
       pointers.clear();
@@ -400,15 +456,27 @@ export class MachineView {
         if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
       }
     };
+    const interact=e=>{
+      const hit=plateAt(e);
+      if (!hit) { this.game.tryDropCoin(); return; }
+      this.game.hall.releaseMouseLook();
+      const illustration=hit.material.map.image;
+      illustration.setAttribute('role','img');
+      illustration.setAttribute('aria-label',hit.name);
+      dialog.setAttribute('aria-label',hit.name);
+      dialog.querySelector('.plate-image').replaceChildren(illustration);
+      dialog.showModal();
+    };
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.game.hall?.playing || e.button !== 0 || document.querySelector('dialog[open]')) return;
+      if (!this.game.hall?.playing || e.button !== 0 || !this.game.hall.canMouseLook) return;
+      if (this.game.hall.mouseLocked) { interact(e); return; }
       this.canvas.setPointerCapture(e.pointerId);
       this.canvas.focus({preventScroll:true});
-      pointers.set(e.pointerId, {x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY});
+      pointers.set(e.pointerId, {x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,type:e.pointerType});
       tap = pointers.size === 1 && e.isPrimary;
     });
     this.canvas.addEventListener('pointermove', e => {
-      if (!this.game.hall?.playing) return;
+      if (!this.game.hall?.playing || this.game.hall.mouseLocked) return;
       if (document.querySelector('dialog[open]')) {
         this.cancelGesture();
         return;
@@ -419,6 +487,14 @@ export class MachineView {
         return;
       }
       const dx = p.x-e.clientX, dy = p.y-e.clientY;
+      if (pointers.size===2 && p.type==='touch') {
+        const other=[...pointers.values()].find(other=>other!==p && other.type==='touch');
+        if (other) {
+          const before=Math.hypot(p.x-other.x,p.y-other.y);
+          const after=Math.hypot(e.clientX-other.x,e.clientY-other.y);
+          if (before>8 && after>8) this.game.hall.adjustMachineZoom(after/before);
+        }
+      }
       p.x=e.clientX; p.y=e.clientY;
       if (Math.hypot(p.x-p.startX,p.y-p.startY) > 5) tap=false;
       if (!tap && pointers.size === 1) this.game.hall.look(dx,dy,e.pointerType);
@@ -432,17 +508,7 @@ export class MachineView {
       tap=false;
       if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
       if (!drop) return;
-      const hit = plateAt(e);
-      if (hit) {
-        const illustration = hit.material.map.image;
-        illustration.setAttribute('role','img');
-        illustration.setAttribute('aria-label',hit.name);
-        dialog.setAttribute('aria-label',hit.name);
-        dialog.querySelector('.plate-image').replaceChildren(illustration);
-        dialog.showModal();
-      } else {
-        this.game.tryDropCoin();
-      }
+      interact(e);
     });
     const cancel = e => { pointers.delete(e.pointerId); tap=false; };
     this.canvas.addEventListener('pointercancel', cancel);
@@ -489,7 +555,7 @@ export class MachineView {
       const displayInterval = detailed
         ? (this.compact ? 1000 / 20 : 1000 / 30)
         : (this.compact ? 400 : 200);
-      uv.render(now, displayInterval, this.compact && !detailed ? 66 : 0);
+      uv.render(now, displayInterval, this.compact && !detailed ? 66 : 0, detailed);
     }
     for (const lamp of this.bedLamps) lamp.visible = !inHall && this.activeView.unit.machineAwake;
     if (this.renderer.shadowMap.enabled && now - this.lastShadow >= (inHall ? 100 : 1000 / 30)) {

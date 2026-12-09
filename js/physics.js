@@ -8,9 +8,11 @@ import {
   COIN_THICKNESS,
   PUSHER_THICKNESS,
   SPIN_OPENING_RADIUS,
+  FOOD_BOARD_BARS, FOOD_HOLE_DIVIDER_TOP,
   GUIDE_RAILS, RAIL_RADIUS, WIPER_RADIUS, WIPER_HUB_RADIUS, WIPER_PIVOT_OFFSET,
 } from './config.js';
 import { audio } from './audio.js';
+import { FOOD_HOLE_COUNT, FOOD_OUTLET } from './food-wheel.js';
 
 
 import { World, Vec2, Circle, Box, Polygon } from '../vendor/planck-1.4.2/planck.mjs';
@@ -118,9 +120,12 @@ export class EffectsLayer {
  * - SPIN 上方 7 颗钉子 -> 蓝盾 BONUS SPIN -> SPIN 下方 8 颗钉子 -> 8 个圆形背光图案洞
  */
 export class BoardPhysics {
-  constructor(effects, callbacks) {
+  constructor(effects, callbacks, foodBoard = false) {
     this.effects = effects;
     this.callbacks = callbacks;
+    this.foodBoard = foodBoard;
+    this.wiperLength = foodBoard ? LAYOUT.WIPER_LEN * 1.8 : LAYOUT.WIPER_LEN;
+    this.holeCount = foodBoard ? FOOD_HOLE_COUNT : SYMBOLS.length;
 
     this.feedQueue = [];
     this.nextCoinId = 0;
@@ -128,8 +133,9 @@ export class BoardPhysics {
     this.coins = [];
     this.pegs = [];
     this.bumpers = [];
+    this.bars = foodBoard ? FOOD_BOARD_BARS : [];
     this.pendingPegScatters = [];
-    this.buildPegsAndBumpers();
+    if (!foodBoard) this.buildPegsAndBumpers();
     this.buildBoardWorld();
 
     // 双摆臂雨刷状态：两个平行刷臂同步摆动，支持随时锁定固定
@@ -153,7 +159,7 @@ export class BoardPhysics {
     this.outPaused = false;
     this.outDangerHoles = new Set();
     this.currentOutSymbols = [];
-    this.holeFlash = new Array(8).fill(0);
+    this.holeFlash = new Array(this.holeCount).fill(0);
     this.allHolesActive = false;
     this.relightTimer = 0;
     this.rollTwoLitHoles();
@@ -270,7 +276,7 @@ export class BoardPhysics {
    * 重合时灯只亮一次，因此只抽取一次 OUT。
    */
   rollTwoLitHoles() {
-    this.setLitPair(Math.floor(Math.random() * 8), Math.floor(Math.random() * 8));
+    this.setLitPair(Math.floor(Math.random() * this.holeCount), Math.floor(Math.random() * this.holeCount));
   }
 
   setLitPair(a, b, forcedOut = null) {
@@ -312,12 +318,12 @@ export class BoardPhysics {
    * 调试辅助：指定某个图案亮起 OUT 预警（立即放入右侧 OUT 框验证）
    */
   triggerDebugOutWarning(symIdx = 0) {
-    this.setLitPair(symIdx, Math.floor(Math.random()*8), symIdx);
+    this.setLitPair(symIdx, Math.floor(Math.random()*this.holeCount), symIdx);
   }
 
   /**
    * 投币 / 吐奖币：统一从右上角「出币口」出来，沿右侧斜向轨道滚到中间漏斗口，再进入下方双雨刷通道！
-   * @param {'normal'|'reward'|'stacker'|boolean} mode
+   * @param {'normal'|'reward'|'stacker'|'food'|'food-free'|boolean} mode
    */
   spawnCoin(mode = 'normal', playId = null) {
     const coinType = mode === true ? 'stacker' : (mode === false ? 'normal' : mode);
@@ -334,7 +340,9 @@ export class BoardPhysics {
     // 大幅提升竖直钉板重力加速度（680 -> 2150），配合抛光镀铬钉低摩擦，还原金属硬币干脆利落的急速坠落感！
     this.world = new World(boardPoint(0, 2150));
     const frame = this.world.createBody();
-    for (const [x1,y1,x2,y2] of GUIDE_RAILS) solidSegment(frame,x1,y1,x2,y2,RAIL_RADIUS);
+    if (!this.foodBoard) {
+      for (const [x1,y1,x2,y2] of GUIDE_RAILS) solidSegment(frame,x1,y1,x2,y2,RAIL_RADIUS);
+    }
     for (const wallX of [LAYOUT.BOARD_LEFT-5,LAYOUT.BOARD_RIGHT+5]) {
       frame.createFixture(Box(5/BOARD_SCALE,460/BOARD_SCALE,boardPoint(wallX,340),0));
     }
@@ -344,9 +352,19 @@ export class BoardPhysics {
       fixture.setUserData(p);
     }
     for (const bumper of this.bumpers) frame.createFixture(Polygon(bumper.pts.map(p=>boardPoint(p.x,p.y))));
+    for (const {x,top,bottom,radius} of this.bars) solidSegment(frame,x,top,x,bottom,radius);
+    if (this.foodBoard) {
+      const holeW = (LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT) / this.holeCount;
+      const bottom = LAYOUT.HOLE_Y + LAYOUT.HOLE_H;
+      for (let i = 1; i < this.holeCount; i++) {
+        const x = LAYOUT.BOARD_LEFT + i * holeW;
+        frame.createFixture(Box(2/BOARD_SCALE, (bottom-FOOD_HOLE_DIVIDER_TOP)/(2*BOARD_SCALE),
+          boardPoint(x,(bottom+FOOD_HOLE_DIVIDER_TOP)/2),0));
+      }
+    }
     this.arms = [-WIPER_PIVOT_OFFSET,WIPER_PIVOT_OFFSET].map(offset => {
       const arm = this.world.createKinematicBody(boardPoint(LAYOUT.W/2+offset,LAYOUT.WIPER_PIVOT_Y));
-      solidSegment(arm,0,0,0,LAYOUT.WIPER_LEN,WIPER_RADIUS);
+      solidSegment(arm,0,0,0,this.wiperLength,WIPER_RADIUS);
       arm.createFixture(Circle(WIPER_HUB_RADIUS/BOARD_SCALE));
       return arm;
     });
@@ -375,6 +393,10 @@ export class BoardPhysics {
     // opening after a player coin, and a free stacker coin keeps its priority.
     const isRewardCoin = payoutDue &&
       (!nextPlayer || (!this.lastFeedWasReward && nextPlayer.mode !== 'stacker'));
+    if (this.foodBoard) {
+      this.feedFoodBall(isRewardCoin);
+      return;
+    }
     const r = BOARD_COIN_RADIUS;
     const [x1,y1,x2,y2] = GUIDE_RAILS[1];
     const x = Math.min(LAYOUT.COIN_EXIT_X, LAYOUT.BOARD_RIGHT-r-2);
@@ -399,6 +421,8 @@ export class BoardPhysics {
       x, y, rot: 0, r, id: this.nextCoinId++, outRound: entry?.outRound ?? null,
       progressY: y, stallTime: 0, unjamCount: 0,
       hitSpin: false, isFreeStacker: entry?.mode === 'stacker', isRewardCoin, playId: entry?.playId,
+      foodBall:entry?.mode==='food' || entry?.mode==='food-free',
+      foodBonus:entry?.mode==='food-free',
       guideOffset: (Math.random() - 0.5) * 26,
       angleJitter: (Math.random() - 0.5) * 0.24,
       speedJitter: 480 + Math.random() * 95,
@@ -406,6 +430,30 @@ export class BoardPhysics {
       inRewardGuide: this.payoutQueue > 0,
     };
     this.addCoinBody(coinObj, boardPoint(x, y), boardPoint(vx, vx * slope), vx / r + spinJitter);
+    this.finishFeed(isRewardCoin);
+  }
+
+  feedFoodBall(isRewardCoin) {
+    const r = BOARD_COIN_RADIUS;
+    const y = LAYOUT.WIPER_PIVOT_Y - 50;
+    if (this.coins.some(coin => coin.y < y + 2 * r)) return;
+    const x = LAYOUT.W / 2;
+    const entry = isRewardCoin ? null : this.feedQueue.shift();
+    this.lastFeedWasReward = isRewardCoin;
+    this.addCoinBody({
+      x,y,r,rot:0,id:this.nextCoinId++,playId:entry?.playId,isRewardCoin,
+      foodBall:entry?.mode==='food' || entry?.mode==='food-free',
+      foodBonus:entry?.mode==='food-free',
+      isFreeStacker:entry?.mode==='stacker',
+      progressY:y,stallTime:0,unjamCount:0,scatterCooldown:0,
+      guideOffset:(Math.random() - .5) * 26,
+      angleJitter:(Math.random() - .5) * .24,
+      speedJitter:480 + Math.random() * 95,
+    },boardPoint(x,y),boardPoint(0,85),0);
+    this.finishFeed(isRewardCoin);
+  }
+
+  finishFeed(isRewardCoin) {
     if (isRewardCoin) {
       this.payoutQueue--;
       this.payoutTimer = Math.max(0,this.payoutTimer-PAYOUT_INTERVAL);
@@ -525,7 +573,7 @@ export class BoardPhysics {
     if (this.spinFlash > 0) this.spinFlash = Math.max(0, this.spinFlash - dt * 2.5);
 
     // 5. 亮灯闪烁衰减与图案 +1 后等待 0.2 秒再出现下一次亮灯图案
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < this.holeFlash.length; i++) {
       if (this.holeFlash[i] > 0) this.holeFlash[i] = Math.max(0, this.holeFlash[i] - dt * 2.8);
     }
     if (isRewardActive && !this.outPaused && this.currentOutSymbols.length) {
@@ -611,7 +659,7 @@ export class BoardPhysics {
         }
         const along = dx*sin + dy*cos;
         const across = dx*cos - dy*sin;
-        const inGuide = dy >= 0 && along < LAYOUT.WIPER_LEN && Math.abs(across) < WIPER_PIVOT_OFFSET*cos;
+        const inGuide = dy >= 0 && along < this.wiperLength && Math.abs(across) < WIPER_PIVOT_OFFSET*cos;
         const atInlet = dy < 0 && coin.x <= LAYOUT.RIGHT_RAMP_IN_X + coin.r * 0.85;
         if (!atInlet && !inGuide) continue;
         let targetX, minTargetY;
@@ -655,7 +703,7 @@ export class BoardPhysics {
         }
         this.pendingPegScatters.length = 0;
       }
-      this.wiperAngle = -this.arms[0].getAngle();
+      if (this.arms.length) this.wiperAngle = -this.arms[0].getAngle();
       for (let i = this.coins.length-1; i >= 0; i--) {
         const c = this.coins[i];
         if (c.scatterCooldown > 0) c.scatterCooldown = Math.max(0, c.scatterCooldown - sdt);
@@ -689,7 +737,7 @@ export class BoardPhysics {
         }
 
         // 向下过洞时判定币心，用穿越时刻的盾牌位置计算。
-        if (!c.hitSpin && !c.isFreeStacker && !c.isRewardCoin && !isRewardActive &&
+        if (!this.foodBoard && !c.hitSpin && !c.foodBall && !c.isFreeStacker && !c.isRewardCoin && !isRewardActive &&
             previousY < LAYOUT.SPIN_Y && c.y >= LAYOUT.SPIN_Y) {
           const t = (LAYOUT.SPIN_Y - previousY) / (c.y - previousY);
           const crossX = previousX + (c.x - previousX) * t;
@@ -705,20 +753,24 @@ export class BoardPhysics {
         }
 
         // 8 个图案洞感应：奖励时图案不加 1，且正常命中 +1 后熄灭等待 0.2 秒再亮下一组图案！
-        if (c.y >= LAYOUT.HOLE_Y + LAYOUT.HOLE_H - 3) {
+        const sensorY = LAYOUT.HOLE_Y + LAYOUT.HOLE_H - 3;
+        if (c.y >= sensorY) {
           const boardW = LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT;
-          const holeW = boardW / 8;
-          let holeIdx = Math.floor((c.x - LAYOUT.BOARD_LEFT) / holeW);
-          holeIdx = Math.max(0, Math.min(7, holeIdx));
+          const holeW = boardW / this.holeCount;
+          const crossX = this.foodBoard && previousY < sensorY
+            ? previousX + (c.x-previousX) * (sensorY-previousY) / (c.y-previousY)
+            : c.x;
+          let holeIdx = Math.floor((crossX - LAYOUT.BOARD_LEFT) / holeW);
+          holeIdx = Math.max(0, Math.min(this.holeCount - 1, holeIdx));
 
           const duringReward = isRewardActive || c.isRewardCoin;
-          const isLit = this.allHolesActive || (!duringReward && this.relightTimer <= 0 && this.litHoles.has(holeIdx));
+          const isLit = c.foodBall || this.allHolesActive || (!duringReward && this.relightTimer <= 0 && this.litHoles.has(holeIdx));
           if (isLit) this.holeFlash[holeIdx] = 1;
 
-          const isOutTriggered = !this.allHolesActive && !duringReward && isLit && this.canTriggerOut(c,holeIdx);
+          const isOutTriggered = !c.foodBall && !this.allHolesActive && !duringReward && isLit && this.canTriggerOut(c,holeIdx);
           const holeCenterX = LAYOUT.BOARD_LEFT + (holeIdx + 0.5) * holeW;
           this.callbacks.onEnterHole?.(holeIdx, isLit, c, holeCenterX, LAYOUT.HOLE_Y + 20, isOutTriggered, duringReward);
-          if (isLit && !this.allHolesActive && !duringReward && !c.isFreeStacker) {
+          if (isLit && !c.foodBall && !this.allHolesActive && !duringReward && !c.isFreeStacker) {
             this.scheduleRelight(0.2);
           }
           this.world.destroyBody(c.body);
@@ -760,6 +812,8 @@ export class PusherPhysics {
     this.sideLostCount = 0;
 
     this.intakeCoins = [];
+    this.frontFallCount = 0;
+    this.frontFallTime = 0;
     this.landingQueue = [];
     this.dispenserQueue = 0;
     this.dispenserTimer = 0;
@@ -1035,10 +1089,23 @@ export class PusherPhysics {
     this.releaseLandings();
   }
 
-  inletOccupied(x, depth, height, axis) {
+  tryReleaseFoodReward() {
+    const {x,depth,height,slope,speed}=FOOD_OUTLET;
+    if (this.inletOccupied(x,depth,height,0,Math.PI/2)) return false;
+    const coin=this.makeCoin(x,depth,height,'gold',true);
+    coin.entryHeight=height;
+    coin.q={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
+    coin.vx=-speed;
+    coin.vz=-speed*slope;
+    coin.angular={x:0,y:0,z:speed*Math.hypot(1,slope)/this.R};
+    this.coins.push(coin);
+    return true;
+  }
+
+  inletOccupied(x, depth, height, axis, tilt=1.1) {
     // Separate oriented cylinders along the machine axes and the incoming
     // coin normal. A low flat coin or a coin behind the slot leaves it clear.
-    const nx = -Math.sin(axis)*Math.sin(1.1), nz = Math.cos(axis)*Math.sin(1.1), ny = Math.cos(1.1);
+    const nx = -Math.sin(axis)*Math.sin(tilt), nz = Math.cos(axis)*Math.sin(tilt), ny = Math.cos(tilt);
     const reach = dot => this.R*Math.sqrt(Math.max(0,1-dot*dot)) + this.H*.5*Math.abs(dot);
     const entryDepth = reach(nz), entryHeight = reach(ny);
     return this.coins.some(c => {
@@ -1120,6 +1187,7 @@ export class PusherPhysics {
         if (c.y >= CABINET.deckFront - 4 && Math.abs(c.x) <= this.fanHalfWidth(c.y) + 8) {
           if (!this.dispenserQueue) this.dispenserTimer = Math.max(this.dispenserTimer, .22);
           this.dispenserQueue++;
+          this.frontFallCount++;
         } else {
           this.sideLostCount++;
           this.callbacks.onCoinLostSide?.(1);
@@ -1139,6 +1207,17 @@ export class PusherPhysics {
       this.intakeCoins.splice(i, 1);
       if (this.dispenserQueue === 0) this.dispenserTimer = Math.max(this.dispenserTimer, 0.22);
       this.dispenserQueue++;
+      this.frontFallCount++;
+    }
+
+    // Group coins crossing the front sensor on adjacent physics steps.
+    if (this.frontFallCount) {
+      this.frontFallTime += dt;
+      if (this.frontFallTime >= .14) {
+        this.callbacks.onFrontFall?.(this.frontFallCount);
+        this.frontFallCount = 0;
+        this.frontFallTime = 0;
+      }
     }
 
     this.dispenserTimer = Math.max(0, this.dispenserTimer - dt);
@@ -1198,7 +1277,7 @@ export class PusherPhysics {
       const y = Math.max(CABINET.outletDepth + this.R, Math.min(CABINET.trayFront - this.R, f.y));
       if (f.z <= CABINET.trayFloor + this.trayStackHeight(x,y) + this.H/2) {
         this.addTrayCoin({ x, y, tint: f.tint, rot: f.rot });
-        audio.playCoinCollected();
+        audio.playCoinCollected(true);
         this.callbacks.onCoinCollected?.(1);
         this.fallingCoins.splice(i, 1);
       }

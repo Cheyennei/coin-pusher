@@ -2,6 +2,7 @@ import { prepareDeckPhysics } from './rigid-deck.js';
 import { makeAvatar } from './hall-world.js';
 import { PlayHistory } from './play-history.js';
 import { HallChat } from './hall-chat.js';
+import { HallVoice } from './hall-voice.js';
 
 const colors = [0xb64c39, 0x3e86a1, 0x5c9475, 0x9263a2, 0xbe8536, 0x4671bb];
 const jacket = id => colors[(id - 1) % colors.length];
@@ -22,6 +23,7 @@ export class HallNetwork {
     this.playHistory = new PlayHistory(this);
     this.remotes = new Map();
     this.chat = new HallChat(this);
+    this.voice = new HallVoice(this);
     this.status = document.getElementById('hall-network');
     this.soloButton = document.getElementById('hall-solo');
     this.soloButton.onclick = () => this.enterSolo();
@@ -157,6 +159,8 @@ export class HallNetwork {
         h.player.position.set(msg.self.x, 0, msg.self.z);
         h.player.rotation.y = msg.self.yaw;
         h.world.avatar.setJacket(jacket(this.id));
+        h.hand.setJacket(jacket(this.id));
+        h.lottery.resetConnection();
         if (this.wallet) h.cardCoins = this.wallet.balance;
         else if (typeof msg.cardCoins === 'number') h.cardCoins = msg.cardCoins;
         h.updateWallet();
@@ -167,7 +171,9 @@ export class HallNetwork {
         if (msg.derby) h.derby?.receiveServerState(msg.derby);
         if (msg.monsterDrop) h.dropGame?.receiveWelcomeState(msg.monsterDrop);
         if (msg.pinball) h.pinballGame?.receiveWelcomeState(msg.pinball);
+        if (msg.stack) h.stackGame.receive(msg.stack);
         this.chat.connect(msg);
+        this.voice.setAvailable(msg.voice === true);
         this.snapshot(msg.players);
         if (msg.self.seat !== null) h.sit(msg.self.seat);
         game.updateCloudUI?.();
@@ -190,6 +196,8 @@ export class HallNetwork {
         this.chat.receive(msg);
       } else if (msg.type === 'chat_sent' || msg.type === 'chat_error') {
         this.chat.onResult(msg);
+      } else if (msg.type === 'voice_ticket' || msg.type === 'voice_error') {
+        this.voice.receiveTicket(msg, ws.url);
       } else if (msg.type === 'play_history' || msg.type === 'play_rewards') {
         this.playHistory.receive(msg);
       } else if (msg.type === 'drop_unfunded') {
@@ -214,6 +222,8 @@ export class HallNetwork {
         }
       } else if (msg.type === 'derby_result') {
         h.derby?.onPersonalResult(msg);
+      } else if (msg.type === 'drop_relay') {
+        h.dropGame?.receiveRelay(msg.run);
       } else if (msg.type === 'drop_spawn') {
         h.dropGame?.receiveBallSpawn(msg);
       } else if (msg.type === 'drop_meta') {
@@ -235,6 +245,8 @@ export class HallNetwork {
         h.pinballGame?.onRoundResult(msg);
       } else if (msg.type === 'pinball_error') {
         h.pinballGame?.receiveError(msg.text);
+      } else if (msg.type === 'stack_state') {
+        h.stackGame.receive(msg);
       } else if (msg.type.startsWith('lottery_')) {
         h.lottery?.receive(msg);
       } else if (msg.type === 'correct') {
@@ -272,6 +284,7 @@ export class HallNetwork {
     this.logoutButton.hidden = true;
     this.playHistory.setAvailable(false);
     this.chat.disconnect();
+    this.voice.setAvailable(false);
     this.wallet = null;
     this.hall.closeServiceDialogs?.();
     ws?.close();

@@ -63,6 +63,7 @@ export class ScratchEngine {
   }
 
   resetFoil(foilTheme, isPlayable = false) {
+    this._updateCoinCursor(0,0,false);
     this.currentFoilTheme = foilTheme;
     this.active = isPlayable;
     this.completed = false;
@@ -101,6 +102,7 @@ export class ScratchEngine {
 
   setPlayable(playable) {
     this.active = playable;
+    if (!playable) this._updateCoinCursor(0,0,false);
   }
 
   showCursorAt(clientX, clientY) {
@@ -151,7 +153,7 @@ export class ScratchEngine {
       const y = r.top - cRect.top - pad;
       const w = r.width + pad * 2;
       const h = r.height + pad * 2;
-      const isCircle = node.classList.contains("win-num-badge");
+      const isCircle = node.classList.contains("win-num-badge") || node.dataset.cellKind === "frost";
       const isPill = node.classList.contains("win-num-pill");
 
       this.spots.push({
@@ -341,6 +343,28 @@ export class ScratchEngine {
 
     this.spots.forEach((sp) => {
       const node = sp.node;
+
+      if (node.dataset.cellKind === "frost") {
+        const r=Math.min(sp.w,sp.h)/2;
+        const metal=ctx.createRadialGradient(sp.cx-r*.23,sp.cy-r*.53,0,sp.cx,sp.cy,r*1.22);
+        metal.addColorStop(0,"#8babb7");
+        metal.addColorStop(.40,"#4b626d");
+        metal.addColorStop(.67,"#26343d");
+        metal.addColorStop(1,"#10191f");
+        ctx.beginPath();
+        ctx.arc(sp.cx,sp.cy,r,0,Math.PI*2);
+        ctx.fillStyle=metal;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(sp.cx,sp.cy,r-2,0,Math.PI*2);
+        ctx.strokeStyle="#a7c5ce";
+        ctx.lineWidth=1;
+        ctx.stroke();
+        ctx.fillStyle="#dbeef2";
+        ctx.font=`700 ${Math.floor(r*1.07)}px sans-serif`;
+        ctx.fillText("❄",sp.cx,sp.cy);
+        return;
+      }
 
       // 银膜块边缘内侧高光与丝印细线，增强油墨块立体感
       ctx.save();
@@ -552,9 +576,7 @@ export class ScratchEngine {
 
       if (this.coinCursor) {
         this.coinCursor.classList.add("scratching");
-        if (e.pointerType !== "touch") {
-          this._updateCoinCursor(pt.clientX, pt.clientY, true);
-        }
+        this._updateCoinCursor(pt.clientX, pt.clientY, true);
       }
 
       this._scratchLine(pt, pt, 10);
@@ -562,7 +584,7 @@ export class ScratchEngine {
 
     this.canvas.addEventListener("pointermove", (e) => {
       const pt = getPos(e);
-      if (this.active && !this.completed && e.pointerType !== "touch") {
+      if (this.active && !this.completed && (this.isDrawing || e.pointerType !== "touch")) {
         this._updateCoinCursor(pt.clientX, pt.clientY, true);
       }
       if (!this.isDrawing || !this.active || this.completed) return;
@@ -586,14 +608,14 @@ export class ScratchEngine {
       this.isDrawing = false;
       this.lastPt = null;
       if (this.coinCursor) this.coinCursor.classList.remove("scratching");
-        if (e && typeof e.clientX === "number") {
+      if (e && typeof e.clientX === "number") {
         const rect = this.canvas.getBoundingClientRect();
         const inside =
           e.clientX >= rect.left &&
           e.clientX <= rect.right &&
           e.clientY >= rect.top &&
           e.clientY <= rect.bottom;
-        if (!inside) {
+        if (!inside || e.pointerType === "touch") {
           this._updateCoinCursor(-999, -999, false);
         }
       }
@@ -616,9 +638,8 @@ export class ScratchEngine {
       return;
     }
     this.coinCursor.classList.add("visible");
-    this.coinCursor.style.transform = `translate3d(${clientX}px, ${clientY}px, 0) translate(-50%, -50%) rotate(${
-      this.isDrawing ? "-6deg" : "-18deg"
-    })`;
+    const rect=this.container.getBoundingClientRect();
+    this.coinCursor.style.transform = `translate3d(${clientX-rect.left}px,${clientY-rect.top}px,0) rotate(${this.isDrawing ? -6 : -18}deg)`;
   }
 
   _scratchLine(p0, p1, speed) {

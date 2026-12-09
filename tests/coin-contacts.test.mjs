@@ -7,6 +7,7 @@ globalThis.document = { createElement: () => ({}) };
 globalThis.window = {};
 const { CenterScreen } = await import('../js/screen.js');
 const { BoardPhysics, EffectsLayer, PusherPhysics } = await import('../js/physics.js');
+const {FoodWheel,FOOD_OUTLET,FOOD_TUBE_SECONDS} = await import('../js/food-wheel.js');
 const { CABINET, LAYOUT, WIPER_PIVOT_OFFSET, WIPER_RADIUS, WIPER_HUB_RADIUS, machineShouldRun } = await import('../js/config.js');
 
 function armOverlap(coin, board, sign) {
@@ -17,6 +18,64 @@ function armOverlap(coin, board, sign) {
   return Math.max(coin.r + WIPER_RADIUS - Math.hypot(x - dx*t, y - dy*t),
     coin.r + WIPER_HUB_RADIUS - Math.hypot(x,y));
 }
+
+test('a blocked spiral retains every payout until a real deck coin takes its place',()=>{
+  const p=new PusherPhysics({},0), wheel=new FoodWheel();
+  assert.ok(p.tryReleaseFoodReward());
+  const blocker=p.coins.at(-1);
+  assert.deepEqual([blocker.x,blocker.y,blocker.z],[FOOD_OUTLET.x,FOOD_OUTLET.depth,FOOD_OUTLET.height]);
+  assert.ok(Math.abs(1-2*blocker.q.x**2)<1e-6);
+  assert.ok(blocker.angular.z>0 && blocker.vx<0);
+  wheel.queue=60;
+  for(let i=0;i<240;i++) wheel.update(1/60,()=>p.tryReleaseFoodReward());
+  assert.equal(wheel.pending,60);
+  assert.equal(wheel.tube[0],FOOD_TUBE_SECONDS);
+  const arrivals=[];
+  const landed=new Set();
+  for(let i=0;i<1500 && landed.size<60;i++){
+    wheel.update(1/60,()=>{
+      if(!p.tryReleaseFoodReward()) return false;
+      arrivals.push(p.coins.at(-1));
+      return true;
+    });
+    p.update(1/60,true);
+    for(const coin of arrivals) {
+      if(!coin.deckContact || landed.has(coin)) continue;
+      assert.ok(Math.abs(coin.x)+p.R<p.PUSHER_HALF_W && coin.y>0 && coin.y<p.pusherY);
+      landed.add(coin);
+    }
+  }
+  assert.equal(wheel.pending,0);
+  assert.equal(arrivals.length,60);
+  assert.equal(landed.size,60);
+});
+
+test('food balls drop from the center through two wipers and reach all seven holes', t => {
+  let seed=24;
+  t.mock.method(Math,'random',()=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  });
+  const hits=[];
+  const board=new BoardPhysics(new EffectsLayer(),{
+    onBonusSpin:()=>assert.fail('a food ball must not trigger SPIN'),
+    onEnterHole:(hole,lit,coin)=>{
+      assert.ok(coin.foodBall && lit);
+      hits.push(hole);
+    },
+  },true);
+  assert.equal(board.arms.length,2);
+  assert.equal(board.pegs.length,0);
+  assert.equal(board.bumpers.length,0);
+  assert.equal(board.bars.length,4);
+  for(let i=0;i<98;i++) board.spawnCoin('food');
+  board.feedCoin();
+  assert.equal(board.coins[0].x,LAYOUT.W/2);
+  assert.equal(board.coins[0].body.getLinearVelocity().x,0);
+  for(let frame=0;frame<1800 && hits.length<98;frame++) board.update(1/60,false,true);
+  assert.equal(hits.length,98);
+  assert.deepEqual([...new Set(hits)].sort(),[0,1,2,3,4,5,6]);
+});
 
 test('mixed bursts drain without passing through neighbouring coins or the moving guide', () => {
   for (const angle of [null, 0, -.905, .905]) {
@@ -358,6 +417,24 @@ test('OUT samples each physical lamp once with an exact 15-percent cutoff', t =>
   board.setLitPair(3,3);
   assert.deepEqual(board.currentOutSymbols,[3]);
   assert.equal(rolls.length,0);
+});
+
+test('front sensor groups a falling pile once and excludes side returns', () => {
+  const groups=[];
+  const p=new PusherPhysics({onFrontFall: count=>groups.push(count)},0);
+  p.coins=[];
+  const step=()=>p.update(1/30,true);
+  const frontCoin=x=>p.makeCoin(x,CABINET.deckFront+12,CABINET.intakeSensorHeight-5);
+  p.coins.push(frontCoin(0));
+  for(let i=0;i<6;i++) step();
+  assert.deepEqual(groups,[1]);
+  for(let i=0;i<5;i++) p.coins.push(frontCoin((i-2)*50));
+  step();
+  for(let i=0;i<3;i++) p.coins.push(frontCoin((i-1)*50));
+  p.coins.push(p.makeCoin(p.PUSHER_HALF_W+90,100,CABINET.intakeSensorHeight-5));
+  for(let i=0;i<25;i++) step();
+  assert.deepEqual(groups,[1,8]);
+  assert.equal(p.sideLostCount,1);
 });
 
 test('the deck receives board momentum and plays impact on support contact', () => {

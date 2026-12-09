@@ -10,6 +10,7 @@ import {
   DERBY_SPECIAL_LABELS,
   HorseDerbyEngine,
 } from './horse-derby.js';
+import { analyzeDerbyTrend, TREND_HORSE_PALETTE } from './derby-trend.js';
 import { audio } from './audio.js';
 
 export class HorseDerbyController {
@@ -27,8 +28,20 @@ export class HorseDerbyController {
     this.lastRoundId = 0;
     this.statusText = '';
 
-    // 单机模式本地引擎（云端连接成功后自动以云端快照为准）
+    // 彩票店风格走势图 UI 状态
+    this.trendSideOpen = typeof window === 'undefined' ? true : window.innerWidth >= 960;
+    this.trendModalOpen = false;
+    this.trendShowLine = true;
+    this.trendShowMiss = true;
+    this.trendShowRunner = true;
+    this.trendModalLimit = 30;
+    this.highlightedHorse = null;
+    this.highlightedQuinella = null;
+    this._highlightTimer = null;
+
+    // 单机模式本地引擎（云端连接成功后自动以云端快照为准；默认带 16 期历史供走势图直接参考）
     this.soloEngine = new HorseDerbyEngine({
+      seedHistoryCount: 16,
       getPlayerAssets: () => (
         (this.hall.cardCoins ?? 0) +
         (this.hall.carriedCoins ?? 0) +
@@ -72,14 +85,53 @@ export class HorseDerbyController {
       this.orderEl.querySelector('ol').appendChild(node);
       return node;
     });
-    // Keep the WebGL viewport between the measured toolbar and betting slip.
+    // Keep the WebGL viewport between the measured toolbar, side trend panel, and betting slip.
     const view = document.getElementById('derby-view');
     const measure = () => {
-      this.viewport = { x: view.offsetLeft, top: view.offsetTop, w: view.clientWidth, h: view.clientHeight };
+      const canvas = this.hall?.game?.canvas;
+      if (canvas) {
+        const vr = view.getBoundingClientRect();
+        const cr = canvas.getBoundingClientRect();
+        this.viewport = {
+          x: Math.round(vr.left - cr.left),
+          top: Math.round(vr.top - cr.top),
+          w: Math.round(vr.width),
+          h: Math.round(vr.height),
+        };
+      } else {
+        this.viewport = { x: view.offsetLeft, top: view.offsetTop, w: view.clientWidth, h: view.clientHeight };
+      }
     };
-    new ResizeObserver(measure).observe(view);
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        measure();
+        if (this.open && this.trendSideOpen && this.trendSideSheetEl) {
+          this._drawTrendPolyline(this.trendSideSheetEl);
+        }
+      }).observe(view);
+    }
     this.measureView = measure;
     this.historyEl = document.getElementById('derby-history');
+    this.trendToggleBtn = document.getElementById('derby-trend-toggle');
+    this.trendSideEl = document.getElementById('derby-trend-side');
+    this.trendSideCountEl = document.getElementById('dt-side-count');
+    this.trendSideHotbarEl = document.getElementById('dt-side-hotbar');
+    this.trendSideScrollEl = document.getElementById('dt-side-scroll');
+    this.trendSideSheetEl = document.getElementById('dt-side-sheet');
+    this.trendSideLineBtn = document.getElementById('dt-side-line');
+    this.trendSideMissBtn = document.getElementById('dt-side-miss');
+
+    this.trendModalEl = document.getElementById('derby-trend-modal');
+    this.trendModalRoundEl = document.getElementById('dtm-round-info');
+    this.trendModalSummaryEl = document.getElementById('dtm-summary');
+    this.trendModalSheetEl = document.getElementById('dtm-sheet');
+    this.trendModalLineBtn = document.getElementById('dtm-toggle-line');
+    this.trendModalMissBtn = document.getElementById('dtm-toggle-miss');
+    this.trendModalRunnerBtn = document.getElementById('dtm-toggle-runner');
+    this.trendModalGotoBtn = document.getElementById('dtm-goto-bet');
+    this.trendRangeBtns = Array.from(document.querySelectorAll('[data-trend-limit]'));
+
+    this._bindTrendUI();
     this.carriedEl = document.getElementById('derby-carried');
     this.myBetEl = document.getElementById('derby-my-bet');
     this.poolBetEl = document.getElementById('derby-pool-bet');
@@ -211,7 +263,7 @@ export class HorseDerbyController {
       }
     }
 
-    if (this.open) this.renderHUD();
+    if (this.open || this.trendModalOpen) this.renderHUD();
   }
 
   receiveServerState(derbyMsg) {
@@ -226,12 +278,12 @@ export class HorseDerbyController {
     if (msg.poolTotals && this.state) {
       this.state.poolTotals = msg.poolTotals;
     }
-    if (this.open) this.renderHUD();
+    if (this.open || this.trendModalOpen) this.renderHUD();
   }
 
   receiveBetError(text) {
     this.setStatus(`⚠️ ${text}`);
-    if (this.open) this.renderHUD();
+    if (this.open || this.trendModalOpen) this.renderHUD();
   }
 
   onPersonalResult(msg) {
@@ -246,7 +298,7 @@ export class HorseDerbyController {
     } else if (this.open && winner) {
       this.setStatus(`本场结果：冠军 #${winner.first} · 亚军 #${winner.second}（连赢 ${winner.quinella}）`);
     }
-    if (this.open) this.renderHUD();
+    if (this.open || this.trendModalOpen) this.renderHUD();
   }
 
   setOpen(flag) {
@@ -259,12 +311,22 @@ export class HorseDerbyController {
     }
     this.open = Boolean(flag);
     if (this.root) this.root.hidden = !this.open;
+    if (!this.open && this.trendModalOpen) {
+      this.setTrendModalOpen(false);
+    }
     if (this.open) {
       if (!this.statusText) {
         this.setStatus('点击「独赢」猜第1名，或点「连赢」猜前2名组合（不限先后）');
       }
+      this._syncTrendSideVisibility();
       this.renderHUD();
       this.measureView();
+      requestAnimationFrame(() => {
+        this.measureView();
+        if (this.trendSideOpen && this.trendSideSheetEl) {
+          this._drawTrendPolyline(this.trendSideSheetEl);
+        }
+      });
     }
   }
 
@@ -467,5 +529,444 @@ export class HorseDerbyController {
       cell.btn.classList.toggle('winner', winQuin === pair);
       cell.btn.disabled = !canBet;
     }
+
+    this._renderTrendViews();
+  }
+
+  // ==================== 彩票店风格赛马走势图（侧栏 + 30 期完整大图） ====================
+  _bindTrendUI() {
+    this.trendToggleBtn?.addEventListener('click', () => this.toggleTrendPanel());
+    document.getElementById('dt-expand-btn')?.addEventListener('click', () => this.setTrendModalOpen(true));
+    document.getElementById('dtm-close')?.addEventListener('click', () => this.setTrendModalOpen(false));
+    this.trendModalEl?.addEventListener('click', (e) => {
+      if (e.target === this.trendModalEl) this.setTrendModalOpen(false);
+    });
+
+    const toggleLine = () => {
+      this.trendShowLine = !this.trendShowLine;
+      this._lastTrendRenderKey = '';
+      this._syncTrendOptionButtons();
+      this._renderTrendViews();
+    };
+    const toggleMiss = () => {
+      this.trendShowMiss = !this.trendShowMiss;
+      this._lastTrendRenderKey = '';
+      this._syncTrendOptionButtons();
+      this._renderTrendViews();
+    };
+    const toggleRunner = () => {
+      this.trendShowRunner = !this.trendShowRunner;
+      this._lastTrendRenderKey = '';
+      this._syncTrendOptionButtons();
+      this._renderTrendViews();
+    };
+
+    this.trendSideLineBtn?.addEventListener('click', toggleLine);
+    this.trendModalLineBtn?.addEventListener('click', toggleLine);
+    this.trendSideMissBtn?.addEventListener('click', toggleMiss);
+    this.trendModalMissBtn?.addEventListener('click', toggleMiss);
+    this.trendModalRunnerBtn?.addEventListener('click', toggleRunner);
+
+    this.trendRangeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const limit = Number(btn.dataset.trendLimit) || 30;
+        this.trendModalLimit = limit;
+        this.trendRangeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        this._lastTrendRenderKey = '';
+        this._renderTrendViews();
+      });
+    });
+
+    this.trendModalGotoBtn?.addEventListener('click', () => {
+      this.setTrendModalOpen(false);
+      if (!this.open) this.hall.openDerby(true);
+    });
+
+    // 侧栏与大图内交互联动：点选马号列头 / 热马 / 冷马 / 热门连赢 -> 高亮下方对应下注格
+    const handleTrendPick = (e) => {
+      const horseBtn = e.target.closest?.('[data-pick-horse]');
+      if (horseBtn) {
+        const id = Number(horseBtn.dataset.pickHorse);
+        if (id >= 1 && id <= 6) this.highlightTargetHorse(id);
+        return;
+      }
+      const pairBtn = e.target.closest?.('[data-pick-pair]');
+      if (pairBtn) {
+        const pair = pairBtn.dataset.pickPair;
+        if (pair) this.highlightTargetQuinella(pair);
+      }
+    };
+    this.trendSideEl?.addEventListener('click', handleTrendPick);
+    this.trendModalEl?.addEventListener('click', handleTrendPick);
+
+    if (typeof ResizeObserver !== 'undefined' && this.trendModalSheetEl) {
+      new ResizeObserver(() => {
+        if (this.trendModalOpen) this._drawTrendPolyline(this.trendModalSheetEl);
+      }).observe(this.trendModalSheetEl);
+    }
+
+    this._syncTrendOptionButtons();
+    this._syncTrendSideVisibility();
+  }
+
+  _syncTrendOptionButtons() {
+    for (const btn of [this.trendSideLineBtn, this.trendModalLineBtn]) {
+      if (!btn) continue;
+      btn.classList.toggle('active', this.trendShowLine);
+      btn.setAttribute('aria-pressed', String(this.trendShowLine));
+    }
+    for (const btn of [this.trendSideMissBtn, this.trendModalMissBtn]) {
+      if (!btn) continue;
+      btn.classList.toggle('active', this.trendShowMiss);
+      btn.setAttribute('aria-pressed', String(this.trendShowMiss));
+    }
+    if (this.trendModalRunnerBtn) {
+      this.trendModalRunnerBtn.classList.toggle('active', this.trendShowRunner);
+      this.trendModalRunnerBtn.setAttribute('aria-pressed', String(this.trendShowRunner));
+    }
+  }
+
+  _syncTrendSideVisibility() {
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 960;
+    const showSide = this.trendSideOpen && !isNarrow;
+    if (this.trendSideEl) this.trendSideEl.hidden = !showSide;
+    if (this.trendToggleBtn) {
+      const active = isNarrow ? this.trendModalOpen : showSide;
+      this.trendToggleBtn.classList.toggle('active', active);
+      this.trendToggleBtn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  toggleTrendPanel() {
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 960;
+    if (isNarrow) {
+      this.setTrendModalOpen(!this.trendModalOpen);
+      return;
+    }
+    this.trendSideOpen = !this.trendSideOpen;
+    this._syncTrendSideVisibility();
+    this.measureView?.();
+    if (this.trendSideOpen) {
+      this._lastTrendRenderKey = '';
+      this._renderTrendViews();
+      requestAnimationFrame(() => {
+        this.measureView?.();
+        if (this.trendSideSheetEl) this._drawTrendPolyline(this.trendSideSheetEl);
+      });
+    }
+  }
+
+  setTrendModalOpen(flag) {
+    this.trendModalOpen = Boolean(flag);
+    if (this.trendModalEl) this.trendModalEl.hidden = !this.trendModalOpen;
+    if (this.trendModalGotoBtn) this.trendModalGotoBtn.hidden = this.open;
+    if (this.trendModalOpen) {
+      this.hall.clearInput?.();
+      this._lastTrendRenderKey = '';
+      this._renderTrendViews();
+      requestAnimationFrame(() => {
+        if (this.trendModalSheetEl) {
+          this._drawTrendPolyline(this.trendModalSheetEl);
+          const body = this.trendModalSheetEl.closest('.dtm-body');
+          if (body) body.scrollTop = body.scrollHeight;
+        }
+      });
+    }
+    this._syncTrendSideVisibility();
+  }
+
+  highlightTargetHorse(horseId) {
+    this.highlightedHorse = horseId;
+    this.highlightedQuinella = null;
+    clearTimeout(this._highlightTimer);
+    if (this.trendModalOpen && this.open) this.setTrendModalOpen(false);
+    const horse = DERBY_HORSES[horseId - 1];
+    this._applyHighlightClasses();
+    if (this.open && horse) {
+      this.setStatus(`📌 已定位 #${horseId} ${horse.name}！下方独赢及含 ${horseId} 号的连赢格已高亮，点击即可下注`);
+      audio.playBetChip();
+    }
+    this._highlightTimer = setTimeout(() => {
+      this.highlightedHorse = null;
+      this._applyHighlightClasses();
+    }, 4500);
+  }
+
+  highlightTargetQuinella(pair) {
+    this.highlightedHorse = null;
+    this.highlightedQuinella = pair;
+    clearTimeout(this._highlightTimer);
+    if (this.trendModalOpen && this.open) this.setTrendModalOpen(false);
+    this._applyHighlightClasses();
+    if (this.open) {
+      if (this.mobileTab === 'win' && typeof window !== 'undefined' && window.innerWidth <= 820) {
+        this.mobileTab = 'quinella';
+        this.root.dataset.tab = 'quinella';
+        this.tabBtns?.forEach((b) => b.classList.toggle('active', b.dataset.derbyTab === 'quinella'));
+      }
+      this.setStatus(`📌 已定位热门连赢 [${pair}]！下方对应连赢格已高亮，点击即可下注`);
+      audio.playBetChip();
+    }
+    this._highlightTimer = setTimeout(() => {
+      this.highlightedQuinella = null;
+      this._applyHighlightClasses();
+    }, 4500);
+  }
+
+  _applyHighlightClasses() {
+    for (const [id, cell] of this.winCells.entries()) {
+      cell.btn.classList.toggle('trend-focus', this.highlightedHorse === id);
+    }
+    for (const [pair, cell] of this.qCells.entries()) {
+      const parts = pair.split('-').map(Number);
+      const hit =
+        this.highlightedQuinella === pair ||
+        (this.highlightedHorse !== null && parts.includes(this.highlightedHorse));
+      cell.btn.classList.toggle('trend-focus', hit);
+    }
+  }
+
+  _renderTrendViews() {
+    if (!this.state) return;
+    const needSide = this.open && this.trendSideOpen && this.trendSideEl && !this.trendSideEl.hidden;
+    const needModal = this.trendModalOpen && this.trendModalEl && !this.trendModalEl.hidden;
+    if (!needSide && !needModal) return;
+
+    const history = Array.isArray(this.state.history) ? this.state.history : [];
+    const latest = history[0];
+    const renderKey = [
+      this.state.roundId,
+      this.state.phase,
+      history.length,
+      latest?.roundId ?? 0,
+      latest?.quinella ?? '',
+      this.trendShowLine ? 1 : 0,
+      this.trendShowMiss ? 1 : 0,
+      this.trendShowRunner ? 1 : 0,
+      this.trendModalLimit,
+      needSide ? 1 : 0,
+      needModal ? 1 : 0,
+    ].join('|');
+    if (this._lastTrendRenderKey === renderKey) return;
+    this._lastTrendRenderKey = renderKey;
+
+    if (needSide) {
+      const sideTrend = analyzeDerbyTrend(history, 15);
+      if (this.trendSideCountEl) this.trendSideCountEl.textContent = `近 ${sideTrend.total} 期`;
+      if (this.trendSideHotbarEl) {
+        this.trendSideHotbarEl.innerHTML = this._buildHotbarHTML(sideTrend, true);
+      }
+      if (this.trendSideSheetEl) {
+        this.trendSideSheetEl.innerHTML = this._buildTrendSheetHTML(sideTrend, { compact: true });
+        requestAnimationFrame(() => {
+          this._drawTrendPolyline(this.trendSideSheetEl);
+          if (this.trendSideScrollEl) this.trendSideScrollEl.scrollTop = this.trendSideScrollEl.scrollHeight;
+        });
+      }
+    }
+
+    if (needModal) {
+      const fullTrend = analyzeDerbyTrend(history, this.trendModalLimit);
+      if (this.trendModalRoundEl) {
+        const phaseTxt = this.state.phase === 'racing' ? '跑马中' : this.state.phase === 'result' ? '已开奖' : '押注中';
+        this.trendModalRoundEl.textContent = `当前第 #${this.state.roundId} 场 · ${phaseTxt} · 统计近 ${fullTrend.total} 期`;
+      }
+      if (this.trendModalSummaryEl) {
+        this.trendModalSummaryEl.innerHTML = this._buildHotbarHTML(fullTrend, false);
+      }
+      if (this.trendModalSheetEl) {
+        this.trendModalSheetEl.innerHTML = this._buildTrendSheetHTML(fullTrend, { compact: false });
+        requestAnimationFrame(() => this._drawTrendPolyline(this.trendModalSheetEl));
+      }
+    }
+  }
+
+  _buildHotbarHTML(trend, compact) {
+    if (!trend.total) {
+      return '<span class="dt-empty-tip">等待首场赛事开奖后自动生成冷热走势…</span>';
+    }
+    const hot = trend.hotHorse;
+    const cold = trend.coldHorse;
+    const topQs = trend.topQuinellas.slice(0, compact ? 2 : 4);
+    const items = [];
+    if (hot) {
+      items.push(
+        `<button type="button" class="dt-pill hot" data-pick-horse="${hot.id}" title="点击高亮 #${hot.id} 号马押注格">` +
+        `🔥热马 <b>#${hot.id}</b> ${compact ? '' : hot.name}<em>${hot.wins}冠</em></button>`
+      );
+    }
+    if (cold) {
+      items.push(
+        `<button type="button" class="dt-pill cold" data-pick-horse="${cold.id}" title="点击高亮 #${cold.id} 号冷马押注格">` +
+        `❄️冷马 <b>#${cold.id}</b> <em>遗${cold.currentMiss}期</em></button>`
+      );
+    }
+    for (const q of topQs) {
+      items.push(
+        `<button type="button" class="dt-pill pair" data-pick-pair="${q.pair}" title="点击高亮连赢 ${q.pair}">` +
+        `⚡连赢 <b>${q.pair}</b><em>${q.count}次</em></button>`
+      );
+    }
+    if (!compact) {
+      items.push(
+        `<span class="dt-meta-chip">单 ${trend.parityCounts.odd} : 双 ${trend.parityCounts.even}</span>`,
+        `<span class="dt-meta-chip">小(1-3) ${trend.sizeCounts.small} : 大(4-6) ${trend.sizeCounts.big}</span>`,
+        `<span class="dt-meta-chip">双倍场 ${trend.doubleCount} · 黑马场 ${trend.darkCount}</span>`
+      );
+    }
+    return items.join('');
+  }
+
+  _buildTrendSheetHTML(trend, { compact }) {
+    const horseHeaders = DERBY_HORSES.map(
+      (h, idx) =>
+        `<th class="dt-col-horse">` +
+        `<button type="button" class="dt-horse-th" data-pick-horse="${h.id}" style="--hc:${TREND_HORSE_PALETTE[idx]}" title="点击定位 #${h.id} ${h.name}">${h.id}</button>` +
+        `</th>`
+    ).join('');
+
+    const extraHead = compact
+      ? `<th class="dt-col-q">连赢</th><th class="dt-col-sm">和/单</th>`
+      : `<th class="dt-col-q">连赢</th><th class="dt-col-sm">和值</th><th class="dt-col-sm">跨度</th><th class="dt-col-sm">单双</th><th class="dt-col-sm">大小</th><th class="dt-col-odds">连赢赔</th>`;
+
+    let bodyHTML = '';
+    if (!trend.rows.length) {
+      const colSpan = compact ? 9 : 13;
+      bodyHTML = `<tr><td colspan="${colSpan}" class="dt-no-data">暂无开奖记录，首局赛果即将揭晓</td></tr>`;
+    } else {
+      bodyHTML = trend.rows
+        .map((row, idx) => {
+          const isGroupEnd = (idx + 1) % 5 === 0 && idx < trend.rows.length - 1;
+          const isLatest = idx === trend.rows.length - 1;
+          const trClass = [
+            isGroupEnd ? 'dt-sep-5' : '',
+            isLatest ? 'dt-latest' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          const horseCells = [1, 2, 3, 4, 5, 6]
+            .map((hNum) => {
+              const color = TREND_HORSE_PALETTE[hNum - 1];
+              if (row.first === hNum) {
+                return (
+                  `<td class="dt-cell-h">` +
+                  `<span class="dt-ball dt-champ${row.isRepeat ? ' repeat' : ''}" style="--hc:${color}" title="第#${row.roundId}场冠军 #${hNum} (${row.winOdds}×)">${hNum}</span>` +
+                  `</td>`
+                );
+              }
+              if (this.trendShowRunner && row.second === hNum) {
+                return (
+                  `<td class="dt-cell-h">` +
+                  `<span class="dt-ball dt-runner" title="第#${row.roundId}场亚军 #${hNum}">${hNum}<em>亚</em></span>` +
+                  `</td>`
+                );
+              }
+              const miss = row.misses[hNum - 1];
+              return (
+                `<td class="dt-cell-h">` +
+                (this.trendShowMiss
+                  ? `<span class="dt-miss${miss >= 8 ? ' cold-high' : ''}">${miss}</span>`
+                  : '') +
+                `</td>`
+              );
+            })
+            .join('');
+
+          const spBadge =
+            row.special === 'double'
+              ? '<i class="dt-sp double">×2</i>'
+              : row.special === 'dark'
+                ? '<i class="dt-sp dark">★</i>'
+                : '';
+
+          const extraCells = compact
+            ? `<td class="dt-cell-q"><button type="button" class="dt-q-link" data-pick-pair="${row.quinella}">${row.quinella}${spBadge}</button></td>` +
+              `<td class="dt-cell-meta">${row.sum}<b class="dt-oe ${row.parity === '单' ? 'odd' : 'even'}">${row.parity}</b></td>`
+            : `<td class="dt-cell-q"><button type="button" class="dt-q-link" data-pick-pair="${row.quinella}">${row.quinella}${spBadge}</button></td>` +
+              `<td class="dt-cell-num">${row.sum}</td>` +
+              `<td class="dt-cell-num">${row.span}</td>` +
+              `<td class="dt-cell-oe"><b class="dt-oe ${row.parity === '单' ? 'odd' : 'even'}">${row.parity}</b></td>` +
+              `<td class="dt-cell-oe"><b class="dt-sz ${row.size === '大' ? 'big' : 'small'}">${row.size}</b></td>` +
+              `<td class="dt-cell-odds">${row.quinellaOdds ? `${row.quinellaOdds}×` : '—'}</td>`;
+
+          return (
+            `<tr class="${trClass}">` +
+            `<td class="dt-cell-round">#${String(row.roundId).padStart(3, '0')}</td>` +
+            horseCells +
+            extraCells +
+            `</tr>`
+          );
+        })
+        .join('');
+    }
+
+    const maxCurMiss = trend.horseStats.reduce((m, s) => Math.max(m, s.currentMiss), 0);
+    const maxWins = trend.horseStats.reduce((m, s) => Math.max(m, s.wins), 0);
+    const tailColSpan = compact ? 2 : 6;
+    const summaryDefs = [
+      { label: '出现次', key: 'wins', cls: 'st-wins', note: `共 ${trend.total} 期` },
+      { label: '现遗漏', key: 'currentMiss', cls: 'st-miss', note: trend.coldHorse ? `最冷 #${trend.coldHorse.id}` : '—' },
+      { label: '最大遗', key: 'maxMiss', cls: 'st-maxm', note: `单${trend.parityCounts.odd} 双${trend.parityCounts.even}` },
+      { label: '最大连', key: 'maxStreak', cls: 'st-strk', note: `小${trend.sizeCounts.small} 大${trend.sizeCounts.big}` },
+    ];
+
+    const footHTML = summaryDefs
+      .map((sd) => {
+        const vals = trend.horseStats
+          .map((st) => {
+            const v = st[sd.key];
+            const isMaxCold = sd.key === 'currentMiss' && v > 0 && v === maxCurMiss;
+            const isMaxWin = sd.key === 'wins' && v > 0 && v === maxWins;
+            return `<td class="${isMaxCold ? 'hi-cold' : isMaxWin ? 'hi-hot' : ''}">${v}</td>`;
+          })
+          .join('');
+        return `<tr class="dt-stat-row ${sd.cls}"><th>${sd.label}</th>${vals}<td colspan="${tailColSpan}" class="dt-stat-note">${sd.note}</td></tr>`;
+      })
+      .join('');
+
+    return (
+      `<div class="dt-table-stage">` +
+      `<svg class="dt-line-svg" aria-hidden="true"></svg>` +
+      `<table class="dt-table${compact ? ' compact' : ''}">` +
+      `<thead><tr><th class="dt-col-round">期号</th>${horseHeaders}${extraHead}</tr></thead>` +
+      `<tbody>${bodyHTML}</tbody>` +
+      `<tfoot>${footHTML}</tfoot>` +
+      `</table>` +
+      `</div>`
+    );
+  }
+
+  /**
+   * 精准读取表格中每期冠军彩球中心点，用 SVG 绘制 0 误差红色走势折线
+   */
+  _drawTrendPolyline(sheetEl) {
+    if (!sheetEl) return;
+    const stage = sheetEl.querySelector('.dt-table-stage');
+    const svg = sheetEl.querySelector('.dt-line-svg');
+    if (!stage || !svg) return;
+    if (!this.trendShowLine) {
+      svg.innerHTML = '';
+      return;
+    }
+    const balls = stage.querySelectorAll('.dt-champ');
+    if (balls.length < 2) {
+      svg.innerHTML = '';
+      return;
+    }
+    const sr = stage.getBoundingClientRect();
+    if (!sr.width || !sr.height) return;
+    svg.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
+    svg.setAttribute('width', String(sr.width));
+    svg.setAttribute('height', String(sr.height));
+
+    const pts = [];
+    balls.forEach((ball) => {
+      const br = ball.getBoundingClientRect();
+      const x = br.left - sr.left + br.width / 2;
+      const y = br.top - sr.top + br.height / 2;
+      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    });
+    svg.innerHTML = `<polyline points="${pts.join(' ')}" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />`;
   }
 }

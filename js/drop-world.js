@@ -7,9 +7,13 @@ import {
   DROP_GEOM,
   DROP_SECTORS,
   DROP_LETTERS,
+  dropMouthRadius,
+  sectorPositionAt,
   wheelAngleAt,
   sampleBallPose,
 } from './monster-drop.js';
+import { ballReflectionMap, ballContactShadow } from './ball-machine-materials.js';
+import { RELAY, relayPosition } from './drop-relay.js';
 
 const boxGeo = new T.BoxGeometry(1, 1, 1);
 const cylGeo = new T.CylinderGeometry(1, 1, 1, 28);
@@ -69,25 +73,14 @@ function buildWheelTopTexture() {
       ctx.strokeStyle = 'rgba(255, 248, 220, 0.65)';
       ctx.stroke();
 
-      // 绘制圆孔（按 holeScale 真实区分：金孔窄口厚胶圈，0币黑洞硕大贪婪！）
+      // The colored border surrounds a cutout in the wheel geometry.
       const hx = cx + Math.sin(thetaMid) * DROP_GEOM.holeRadius * scale;
       const hy = cy + Math.cos(thetaMid) * DROP_GEOM.holeRadius * scale;
-      const hScale = sec.holeScale ?? 1.0;
-      const hr = Math.round(35 * hScale);
-      const rimThickness = sec.major ? 10 : (sec.type === 'miss' ? 5 : 7);
+      const hr = dropMouthRadius(sec) * scale;
 
       ctx.beginPath();
-      ctx.arc(hx, hy, hr + rimThickness, 0, Math.PI * 2);
+      ctx.arc(hx, hy, hr + 3.5 * scale, 0, Math.PI * 2);
       ctx.fillStyle = sec.rim;
-      ctx.fill();
-
-      const holeGrad = ctx.createRadialGradient(hx - 3, hy - 3, 3, hx, hy, hr);
-      holeGrad.addColorStop(0, '#000000');
-      holeGrad.addColorStop(0.82, '#05070e');
-      holeGrad.addColorStop(1, sec.type === 'miss' ? '#27272a' : '#1e293b');
-      ctx.beginPath();
-      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
-      ctx.fillStyle = holeGrad;
       ctx.fill();
 
       // 扇区外沿奖项文字与内侧字母标识
@@ -142,6 +135,25 @@ function buildWheelTopTexture() {
   });
 }
 
+function wheelFaceGeometry() {
+  const shape = new T.Shape();
+  shape.absarc(0, 0, DROP_GEOM.wheelRadius, 0, Math.PI * 2, false);
+  for (const sector of DROP_SECTORS) {
+    const { x, z } = sectorPositionAt(sector.index, 0);
+    const hole = new T.Path();
+    hole.absarc(x, -z, dropMouthRadius(sector), 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+  }
+  const geometry = new T.ShapeGeometry(shape, 24);
+  const { position, uv } = geometry.attributes;
+  const scale = .485 / DROP_GEOM.wheelRadius;
+  for (let i = 0; i < position.count; i++) {
+    uv.setXY(i, .5 + position.getX(i) * scale, .5 + position.getY(i) * scale);
+  }
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
 /**
  * 构建整座 2.2 米高《超级落球大转盘》透明亚克力街机立柜
  */
@@ -155,7 +167,8 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   const darkBody = new T.MeshStandardMaterial({ color: 0x1b1528, roughness: 0.45, metalness: 0.22 });
   const crimsonPanel = new T.MeshStandardMaterial({ color: 0x7f1d3a, roughness: 0.38, metalness: 0.18 });
   const brass = new T.MeshStandardMaterial({ color: 0xd4a656, roughness: 0.26, metalness: 0.72 });
-  const chrome = new T.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.2, metalness: 0.82 });
+  const reflection = ballReflectionMap();
+  const chrome = new T.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.24, metalness: 0.78, envMap: reflection, envMapIntensity: .65 });
   const neonPink = new T.MeshBasicMaterial({ color: 0xff5ca8, toneMapped: false });
   const neonGold = new T.MeshBasicMaterial({ color: 0xffe074, toneMapped: false });
   const neonCyan = new T.MeshBasicMaterial({ color: 0x5eead4, toneMapped: false });
@@ -178,9 +191,19 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   // 1. 八角豪华街机底座 (y = 0 ~ 608)
   addCyl(group, darkBody, 0, 28, 0, 355, 56, octGeo);
   addCyl(group, brass, 0, 60, 0, 362, 10, octGeo);
-  addCyl(group, crimsonPanel, 0, 326, 0, 336, 520, octGeo);
-  addCyl(group, darkBody, 0, 596, 0, 352, 28, octGeo);
-  addCyl(group, brass, 0, 613, 0, 358, 8, octGeo);
+  addCyl(group, crimsonPanel, 0, 312, 0, 336, 496, octGeo);
+  const skirt = new T.Mesh(new T.CylinderGeometry(349, 343, 55, 32, 1, true), darkBody);
+  skirt.position.y = 586.5;
+  group.add(skirt);
+  const skirtLip = new T.Mesh(new T.RingGeometry(302, 350, 48), brass);
+  skirtLip.rotation.x = -Math.PI / 2;
+  skirtLip.position.y = 615;
+  group.add(skirtLip);
+  const servicePanel = addBox(group, darkBody, 0, 182, 320, 194, 157, 13);
+  servicePanel.rotation.x = -.04;
+  addBox(group, crimsonPanel, 0, 182, 328, 179, 140, 5);
+  addCyl(group, chrome, 64, 211, 334, 6.5, 8).rotation.x = Math.PI / 2;
+  addBox(group, darkBody, 64, 211, 339, 6, 2, 2);
 
   // 正前方伸出的倾斜拍击控台 + 巨型发光红蘑菇按钮 (局部 +Z 为正面)
   const consoleGroup = new T.Group();
@@ -189,6 +212,8 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   group.add(consoleGroup);
   addBox(consoleGroup, darkBody, 0, -45, -18, 250, 110, 125);
   addBox(consoleGroup, brass, 0, 12, 0, 268, 16, 145);
+  addBox(consoleGroup, chrome, -85, 23, 19, 23, 6, 65);
+  addBox(consoleGroup, darkBody, -85, 27, 19, 5, 2.5, 35);
   addCyl(consoleGroup, chrome, 0, 24, 8, 46, 12);
   const bigRedMat = new T.MeshStandardMaterial({
     color: 0xef4444,
@@ -230,15 +255,30 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   wheelGroup.position.set(0, DROP_GEOM.wheelY, 0);
   group.add(wheelGroup);
 
-  addCyl(wheelGroup, brass, 0, -6, 0, DROP_GEOM.wheelRadius + 6, 12);
   const wheelTopTex = buildWheelTopTexture();
   const discPlane = new T.Mesh(
-    new T.PlaneGeometry(DROP_GEOM.wheelRadius * 2, DROP_GEOM.wheelRadius * 2),
-    new T.MeshStandardMaterial({ map: wheelTopTex, transparent: true, roughness: 0.35, metalness: 0.08 })
+    wheelFaceGeometry(),
+    new T.MeshStandardMaterial({ map: wheelTopTex, roughness: 0.4, metalness: 0.12 })
   );
-  discPlane.rotation.x = -Math.PI / 2;
-  discPlane.position.y = 1.2;
+  discPlane.name = 'drop-wheel-face';
+  discPlane.position.y = DROP_GEOM.faceHeight;
   wheelGroup.add(discPlane);
+
+  const wheelEdge = new T.Mesh(new T.CylinderGeometry(DROP_GEOM.wheelRadius, DROP_GEOM.wheelRadius, 23, 48, 1, true), brass);
+  wheelEdge.position.y = -9.5;
+  wheelGroup.add(wheelEdge);
+  const pocketMat = new T.MeshStandardMaterial({ color: 0x20232c, roughness: .53, side: T.DoubleSide });
+  for (const sector of DROP_SECTORS) {
+    const { x, z } = sectorPositionAt(sector.index, 0);
+    const mouth = dropMouthRadius(sector);
+    const throat = DROP_GEOM.ballRadius + 1;
+    const pocket = new T.Mesh(new T.CylinderGeometry(mouth, throat, 13, 32, 1, true), pocketMat);
+    pocket.position.set(x, DROP_GEOM.faceHeight - 6.5, z);
+    wheelGroup.add(pocket);
+    const channel = new T.Mesh(new T.CylinderGeometry(throat, throat, 43, 24, 1, true), pocketMat);
+    channel.position.set(x, DROP_GEOM.faceHeight - 34.5, z);
+    wheelGroup.add(channel);
+  }
 
   // 中心凸起宝石帽与 16 根分道镀铬立针
   addCyl(wheelGroup, brass, 0, 14, 0, 56, 26);
@@ -292,19 +332,23 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     const rad = (deg * Math.PI) / 180;
     const px = Math.sin(rad) * 326;
     const pz = Math.cos(rad) * 326;
-    addCyl(group, brass, px, 1040, pz, 11, 840);
-    addBox(group, deg < 180 ? neonPink : neonCyan, px * 1.02, 1040, pz * 1.02, 5, 810, 5);
+    addCyl(group, brass, px, 1040, pz, 8, 840);
+    addBox(group, deg < 180 ? neonPink : neonCyan, px * 1.034, 1040, pz * 1.034, 5, 770, 5);
+    for (const y of [651, 1423]) addCyl(group, chrome, px, y, pz, 13, 16);
   }
 
   const glassGeo = new T.CylinderGeometry(314, 314, 830, 32, 1, true);
-  const glassMat = new T.MeshStandardMaterial({
+  const glassMat = new T.MeshPhysicalMaterial({
     color: 0xdbeafe,
     transparent: true,
-    opacity: compact ? 0.11 : 0.14,
+    opacity: compact ? 0.09 : 0.12,
     roughness: 0.12,
     metalness: 0.1,
     depthWrite: false,
-    side: T.DoubleSide,
+    side: T.FrontSide,
+    clearcoat: .7,
+    envMap: reflection,
+    envMapIntensity: .65,
   });
   const glassTube = new T.Mesh(glassGeo, glassMat);
   glassTube.position.y = 1035;
@@ -324,20 +368,29 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   armGroup.add(clawLeft, clawRight);
   addBox(clawLeft, chrome, -6, -22, 0, 6, 38, 12).rotation.z = 0.25;
   addBox(clawRight, chrome, 6, -22, 0, 6, 38, 12).rotation.z = -0.25;
+  for (const x of [-18, 18]) {
+    addCyl(armGroup, darkBody, x, -8, DROP_GEOM.holeRadius, 6, 15).rotation.x = Math.PI / 2;
+  }
+  const feeder = addBox(group, darkBody, 0, DROP_GEOM.clawY + 39, -145, 156, 70, 57);
+  feeder.rotation.x = -.22;
+  addBox(group, chrome, 0, DROP_GEOM.clawY + 10, -126, 150, 8, 14);
 
   const redBallMat = new T.MeshStandardMaterial({
     color: 0xff2a3a,
     emissive: 0x7f1d1d,
-    emissiveIntensity: 0.25,
-    roughness: 0.18,
+    emissiveIntensity: 0.07,
+    roughness: 0.28,
     metalness: 0.12,
+    envMap: reflection,
+    envMapIntensity: .6,
   });
   const goldBallMat = new T.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xb45309,
-    emissiveIntensity: 0.35,
-    roughness: 0.18,
+    emissiveIntensity: 0.1,
+    roughness: 0.24,
     metalness: 0.68,
+    envMap: reflection,
   });
 
   const heldBall = new T.Mesh(sphereGeo, redBallMat);
@@ -350,6 +403,8 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   addCyl(group, darkBody, 0, 1610, 0, 342, 286, octGeo);
   addCyl(group, crimsonPanel, 0, 1766, 0, 305, 36, octGeo);
   addCyl(group, neonGold, 0, 1790, 0, 260, 12, octGeo);
+  addCyl(group, brass, 0, 1490, 0, 344, 7, octGeo);
+  addCyl(group, brass, 0, 1735, 0, 344, 7, octGeo);
 
   addBox(group, brass, 0, 1610, 344, 404, 170, 10);
   const headerTex = makeCanvasTex(640, 260);
@@ -371,9 +426,36 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
   goldBallsMesh.frustumCulled = false;
   redBallsMesh.count = 0;
   goldBallsMesh.count = 0;
-  group.add(redBallsMesh, goldBallsMesh);
+  const shadowGeo = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const shadowMat = new T.MeshBasicMaterial({ map: ballContactShadow(), transparent: true, depthWrite: false });
+  const ballShadows = new T.InstancedMesh(shadowGeo, shadowMat, MAX_GOLD);
+  ballShadows.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  ballShadows.frustumCulled = false;
+  ballShadows.count = 0;
+  group.add(redBallsMesh, goldBallsMesh, ballShadows);
 
   // 7. 独立特写取景图层 viewerLayer = 3（与赛马 viewerLayer = 2 互不干扰）
+  // The three banks sit on the same circular lane centres used by the referee.
+  const ringGeometry=new T.TorusGeometry(36,4,8,32);
+  const ringMaterials=[0x374556,0x54e9ff,0x63ffc3,0xd96069].map(color=>
+    new T.MeshBasicMaterial({color,toneMapped:false}));
+  const gates=RELAY.gates.map(time=>[-1,0,1].map(lane=>{
+    const ring=new T.Mesh(ringGeometry,ringMaterials[0]);
+    const x=lane*RELAY.laneWidth;
+    ring.position.set(x,RELAY.startY+(RELAY.endY-RELAY.startY)*time/RELAY.finish,
+      Math.sqrt(RELAY.radius**2-x*x));
+    ring.rotation.x=-Math.PI*.41;
+    group.add(ring);
+    return ring;
+  }));
+  const guideMat=redBallMat.clone();
+  guideMat.color.setHex(0xffffff);
+  guideMat.emissive.setHex(0x232731);
+  const focusTint=new T.Color(0xffb745), otherTint=new T.Color(0xa4b7cf);
+  const guideBalls=new T.InstancedMesh(sphereGeo,guideMat,36);
+  guideBalls.frustumCulled=false;
+  guideBalls.count=0;
+  group.add(guideBalls);
   const viewerLayer = 3;
   group.traverse((obj) => obj.layers.enable(viewerLayer));
   const camera = new T.PerspectiveCamera(46, 1, 40, 6500);
@@ -390,10 +472,10 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
 
     // 机台 group.rotation.y = -π/2，因此局部 +Z 对应世界 -X 方向！
     // 相机站在机台正前方（世界 x = station.x - dist, z = station.z）完整收入顶部皇冠彩金大屏、机械双爪、16孔转盘与拍击控台！
-    const dist = portrait ? Math.max(1820, 1120 / aspect) : Math.max(1780, 1650 / Math.min(1.4, aspect));
+    const dist = portrait ? Math.max(1350, 880 / aspect) : Math.max(1360, 1080 / aspect);
     const baseY = room.position.y;
     camera.position.set(station.x - dist, baseY + 1440, station.z);
-    camera.lookAt(station.x, baseY + 1095, station.z);
+    camera.lookAt(station.x, baseY + 1000, station.z);
     return camera;
   }
 
@@ -470,9 +552,35 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
     slapBtnMesh.position.y = 36 - slapAnim * 8;
 
     const balls = state?.balls || [];
+    const runs=state?.relays ?? [];
+    const focus=runs.find(run=>run.mine) ?? runs[0];
+    for (let i=0;i<3;i++) for (let j=0;j<3;j++) {
+      const ring=gates[i][j];
+      const target=focus?.route[i]===j-1;
+      const grade=focus?.results[i];
+      ring.material=ringMaterials[target ? (grade===undefined ? 1 : grade ? 2 : 3) : 0];
+      ring.scale.setScalar(target && i===focus.results.length ? 1+.09*pulse : 1);
+    }
+    guideBalls.count=Math.min(runs.length,36);
+    for (let i=0;i<guideBalls.count;i++) {
+      const p=relayPosition(runs[i],nowServerMs);
+      dummy.position.set(p.x,p.y,p.z);
+      dummy.scale.setScalar(DROP_GEOM.ballRadius);
+      dummy.updateMatrix();
+      guideBalls.setMatrixAt(i,dummy.matrix);
+      guideBalls.setColorAt(i,runs[i]===focus ? focusTint : otherTint);
+    }
+    if (guideBalls.count) {
+      guideBalls.instanceMatrix.needsUpdate=true;
+      guideBalls.instanceColor.needsUpdate=true;
+    }
+    const aim=focus && relayPosition(focus,nowServerMs);
+    reticle.position.x=aim?.x ?? 0;
+    reticle.position.z=aim?.z ?? DROP_GEOM.holeRadius;
     let newestAge = Infinity;
     let redIdx = 0;
     let goldIdx = 0;
+    let shadowIdx = 0;
 
     for (let i = 0; i < balls.length; i++) {
       const b = balls[i];
@@ -482,25 +590,37 @@ export function makeMonsterDropMachine(room, obstacles, station, compact = false
       if (!pose.visible) continue;
 
       dummy.position.set(pose.x, pose.y, pose.z);
-      dummy.scale.setScalar(DROP_GEOM.ballRadius);
+      const compression = pose.squash || 0;
+      const width = DROP_GEOM.ballRadius * (1 + compression / 2);
+      dummy.scale.set(width, DROP_GEOM.ballRadius * (1 - compression), width);
       dummy.updateMatrix();
       if (b.isGold) {
         if (goldIdx < MAX_GOLD) goldBallsMesh.setMatrixAt(goldIdx++, dummy.matrix);
       } else if (redIdx < MAX_RED) {
         redBallsMesh.setMatrixAt(redIdx++, dummy.matrix);
       }
+      const gap = pose.y - DROP_GEOM.wheelY - DROP_GEOM.ballRadius;
+      if (pose.phase !== 'sink' && gap < 87 && shadowIdx < MAX_GOLD) {
+        const size = 62 - Math.max(0, gap) * .47;
+        dummy.position.set(pose.x, DROP_GEOM.wheelY + DROP_GEOM.faceHeight + .4, pose.z);
+        dummy.scale.set(size, 1, size);
+        dummy.updateMatrix();
+        ballShadows.setMatrixAt(shadowIdx++, dummy.matrix);
+      }
     }
 
     redBallsMesh.count = redIdx;
     goldBallsMesh.count = goldIdx;
+    ballShadows.count = shadowIdx;
     if (redIdx > 0) redBallsMesh.instanceMatrix.needsUpdate = true;
     if (goldIdx > 0) goldBallsMesh.instanceMatrix.needsUpdate = true;
+    if (shadowIdx > 0) ballShadows.instanceMatrix.needsUpdate = true;
 
     // 机械爪开合与待命红球重新装填动画
     const clawOpen = newestAge < 220 ? Math.sin((1 - newestAge / 220) * (Math.PI / 2)) : 0;
     clawLeft.rotation.z = -clawOpen * 0.55;
     clawRight.rotation.z = clawOpen * 0.55;
-    heldBall.visible = newestAge > 200;
+    heldBall.visible = newestAge > 200 && !focus;
     if (heldBall.visible && newestAge < 360) {
       const reloadT = (newestAge - 200) / 160;
       heldBall.position.y = DROP_GEOM.clawY + (1 - reloadT) * 26;

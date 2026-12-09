@@ -20,6 +20,7 @@ import { audio } from './audio.js';
 export class CenterScreen {
   constructor(callbacks) {
     this.callbacks = callbacks;
+    this.drawIcon=drawSymbolIcon;
 
     // 'slot' | 'mary' | 'stacker'
     this.mode = 'slot';
@@ -681,11 +682,9 @@ export class CenterScreen {
     ctx.fill();
 
     const frameG = ctx.createLinearGradient(sx - 12, sy - 12, sx + sw + 12, sy + sh + 12);
-    frameG.addColorStop(0, '#f59e0b');
-    frameG.addColorStop(0.3, '#b45309');
-    frameG.addColorStop(0.55, '#fde047');
-    frameG.addColorStop(0.85, '#9a3412');
-    frameG.addColorStop(1, '#f59e0b');
+    const frameColors=stats.foodTheme ? ['#f885b3','#b73474','#fff1be','#924271','#f885b3']
+      : ['#f59e0b','#b45309','#fde047','#9a3412','#f59e0b'];
+    [0,.3,.55,.85,1].forEach((position,index)=>frameG.addColorStop(position,frameColors[index]));
     ctx.fillStyle = frameG;
     ctx.beginPath();
     ctx.roundRect(sx - 11, sy - 11, sw + 22, sh + 22, 8);
@@ -717,14 +716,14 @@ export class CenterScreen {
 
     // 舞台紫红色渐变底 + 两侧红色天鹅绒舞台大幕布（还原图一 & 图二背景）
     const stageG = ctx.createLinearGradient(sx, sy, sx, sy + sh);
-    stageG.addColorStop(0, '#581c87');
-    stageG.addColorStop(0.5, '#7e22ce');
-    stageG.addColorStop(1, '#3b0764');
+    stageG.addColorStop(0, stats.foodTheme ? '#773650' : '#581c87');
+    stageG.addColorStop(0.5, stats.foodTheme ? '#a83c6d' : '#7e22ce');
+    stageG.addColorStop(1, stats.foodTheme ? '#3d284c' : '#3b0764');
     ctx.fillStyle = stageG;
     ctx.fillRect(sx, sy, sw, sh);
 
     // 顶部与右侧红色舞台帷幕褶皱
-    ctx.fillStyle = '#991b1b';
+    ctx.fillStyle = stats.foodTheme ? '#762165' : '#991b1b';
     ctx.beginPath();
     ctx.moveTo(sx + sw - 95, sy);
     ctx.quadraticCurveTo(sx + sw - 50, sy + 42, sx + sw, sy + 28);
@@ -890,14 +889,14 @@ export class CenterScreen {
           const stripIdx = Math.max(0, Math.min(strip.length - 1, k + (2 - slot)));
           const symIdx = strip[stripIdx];
           const py = ry + (slot + 0.5 + frac) * rowH + bounceOffset;
-          drawSymbolIcon(ctx, symIdx, midX, py, iconSize);
+          this.drawIcon(ctx, symIdx, midX, py, iconSize);
         }
       } else {
         for (let row = 0; row < 3; row++) {
           const idx = row * 3 + col;
           const symIdx = this.displayGrid[idx];
           const py = ry + (row + 0.5) * rowH;
-          drawSymbolIcon(ctx, symIdx, midX, py, iconSize);
+          this.drawIcon(ctx, symIdx, midX, py, iconSize);
         }
       }
 
@@ -1069,13 +1068,13 @@ export class CenterScreen {
       ctx.strokeStyle = '#78350f';
       ctx.lineWidth = 1;
       ctx.strokeRect(cx + 1, baseY, colW - 2, baseBoxH);
-      drawSymbolIcon(ctx, i, cx + colW / 2, baseY + baseBoxH / 2, Math.min(colW - 4, baseBoxH - 4));
+      this.drawIcon(ctx, i, cx + colW / 2, baseY + baseBoxH / 2, Math.min(colW - 4, baseBoxH - 4));
 
       // 已叠放的图案图标（从下往上 1..cnt 个，还原图二垂直叠图案效果！）
       for (let lv = 0; lv < 6; lv++) {
         const iy = baseY - (lv + 0.5) * slotH;
         if (lv < cnt) {
-          drawSymbolIcon(ctx, i, cx + colW / 2, iy, Math.min(colW - 4, slotH + 2));
+          this.drawIcon(ctx, i, cx + colW / 2, iy, Math.min(colW - 4, slotH + 2));
         } else {
           // 淡淡的倍率虚影水印提示（×1, ×3, ×5, ×10, ×20, ×30）
           ctx.fillStyle = 'rgba(180, 83, 9, 0.24)';
@@ -1345,7 +1344,7 @@ export class CenterScreen {
         ctx.fillStyle = outG;
         ctx.fillText('OUT', gx + cw / 2, gy + ch / 2 + 1);
       } else {
-        drawSymbolIcon(ctx, cell.idx, gx + cw / 2, gy + ch / 2 + 0.5, Math.min(cw, ch) * 0.88);
+        this.drawIcon(ctx, cell.idx, gx + cw / 2, gy + ch / 2 + 0.5, Math.min(cw, ch) * 0.88);
       }
       ctx.restore();
     });
@@ -1635,10 +1634,10 @@ export class CenterScreen {
         ctx.fill();
 
         if (activeOuts.length === 1) {
-          drawSymbolIcon(ctx, activeOuts[0], x + w / 2, outY + 29, 32);
+          this.drawIcon(ctx, activeOuts[0], x + w / 2, outY + 29, 32);
         } else {
-          drawSymbolIcon(ctx, activeOuts[0], x + w / 2 - 13, outY + 29, 24);
-          drawSymbolIcon(ctx, activeOuts[1], x + w / 2 + 13, outY + 29, 24);
+          this.drawIcon(ctx, activeOuts[0], x + w / 2 - 13, outY + 29, 24);
+          this.drawIcon(ctx, activeOuts[1], x + w / 2 + 13, outY + 29, 24);
         }
       } else {
         // 平时闭合百叶窗横纹 + 中央金色大问号 ?
@@ -1711,7 +1710,7 @@ export class CenterScreen {
       drawNotchedTicketPlaque(ctx, tx, ty, tw, th, { notchR: 5.8 });
 
       // 下半部立体图案
-      drawSymbolIcon(ctx, i, tx + tw / 2, ty + th - 17, 30);
+      this.drawIcon(ctx, i, tx + tw / 2, ty + th - 17, 30);
 
       // 上半部图二同款冰蓝色厚黑描边立体数字（如 `99`）
       const valStr = String(pools[i]);

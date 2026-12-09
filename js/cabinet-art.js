@@ -70,7 +70,7 @@ export function paintShield(ctx, board) {
   ctx.restore();
 }
 
-export function paintLanes(ctx, board) {
+export function paintLanes(ctx, board, drawIcon=drawSymbolIcon) {
   const boardW = LAYOUT.BOARD_RIGHT - LAYOUT.BOARD_LEFT;
   const holeW = boardW / 8;
 
@@ -112,7 +112,7 @@ export function paintLanes(ctx, board) {
     ctx.stroke();
     ctx.shadowBlur = 0;
     ctx.globalAlpha = isLit ? 1 : .65;
-    drawSymbolIcon(ctx, i, cx, cy + 1, Math.min(tw, th) * 0.72);
+    drawIcon(ctx, i, cx, cy + 1, Math.min(tw, th) * 0.72);
 
     ctx.restore();
   }

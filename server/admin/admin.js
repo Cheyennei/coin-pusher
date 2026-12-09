@@ -116,7 +116,7 @@ async function refreshAnalysis() {
         machine.front, machine.collected, machine.side, machine.trayBalance],
       machine.net, machine.margin
     )));
-    const entryLabel = { derby: '笔押注', drop: '次付费发球', lottery: '张已售' };
+    const entryLabel = { derby: '笔押注', drop: '次付费发球', lottery: '张已售', stack: '局' };
     byId('arcade-analysis').replaceChildren(...data.games.map(game => analysisRow(
       game.name,
       game.since ? '开始记录 ' + reportTime.format(game.since) : '暂无交易记录',

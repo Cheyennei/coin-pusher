@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {
   PINBALL_BETS,
+  PINBALL_BOARD,
   PINBALL_SLOT_COUNT,
   PINBALL_TIERS,
   rollPinballRound,
   simulatePinballShot,
   samplePinballPath,
+  slotCenterX,
   PinballArcadeEngine,
 } from '../js/pinball-game.js';
 import { makePinballMachine } from '../js/pinball-world.js';
@@ -77,12 +79,16 @@ test('Pinball physics simulation is deterministic, spans all slots, and respects
   assert.equal(s1.durationMs, s2.durationMs);
   assert.ok(s1.path.length > 20);
   assert.ok(s1.pegHitsMs.length >= 2);
+  assert.equal(s1.pegHitsMs.length, s1.pegStrengths.length);
+  assert.ok(s1.pegStrengths.every(strength => strength > 0 && strength <= 1));
 
   const mid = samplePinballPath(s1.path, s1.durationMs * 0.5);
   assert.equal(mid.done, false);
   assert.ok(Number.isFinite(mid.x) && Number.isFinite(mid.y));
   const end = samplePinballPath(s1.path, s1.durationMs + 50);
   assert.equal(end.done, true);
+  assert.ok(Math.abs(end.x - slotCenterX(s1.landingSlot)) <= .051);
+  assert.equal(end.y, PINBALL_BOARD.slotFloorY + PINBALL_BOARD.ballRadius);
 
   let softSum = 0, hardSum = 0;
   const covered = new Set();

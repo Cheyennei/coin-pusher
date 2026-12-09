@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 288" preserveAspectRatio="none">
+  <defs>
+    <pattern id="type" width="87" height="19" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <text x="1" y="6" font-family="monospace" font-size="6.1" font-weight="bold" letter-spacing="1.15" fill="#a5436d">STARLIGHT F07</text>
+      <text x="15" y="15" font-family="monospace" font-size="4.8" letter-spacing="1.2" fill="#874769">FROST SEVEN</text>
+    </pattern>
+    <pattern id="rules" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M-1 6 6-1m-2 8 3-3" stroke="#567e90" stroke-width=".47" opacity=".48"/>
+    </pattern>
+    <path id="wave" d="M-56 63C30-15 84-2 161 52s98 37 176 7 145-12 215 46"/>
+    <path id="curve" d="M99 351C49 241 97 124 215 104S389 126 447 43 502-41 522-73"/>
+  </defs>
+  <path fill="#d6eaec" d="M0 0h500v288H0z"/>
+  <g fill="none" stroke="#547e9a" stroke-width="11" opacity=".34">
+    <use href="#wave"/><use href="#wave" y="32"/><use href="#wave" y="64"/><use href="#wave" y="96"/>
+    <use href="#wave" y="128"/><use href="#wave" y="160"/><use href="#wave" y="192"/><use href="#wave" y="224"/>
+    <use href="#curve" x="-35"/><use href="#curve" x="5"/><use href="#curve" x="45"/>
+  </g>
+  <path fill="url(#rules)" d="M0 0h500v288H0z"/>
+  <path fill="url(#type)" opacity=".60" d="M0 0h500v288H0z"/>
+  <path d="M8 75h484M8 144h484M8 213h484" fill="none" stroke="#273c46" stroke-width="1.45" stroke-dasharray="3 5" opacity=".68"/>
+</svg>
