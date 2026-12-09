@@ -301,6 +301,7 @@ export class ArcadeHall {
       return;
     }
     this.autoWalkTarget = null;
+    this.releaseMouseLook();
     this.clearInput();
     this.network.move?.();
     document.body.dataset.derby = '1';

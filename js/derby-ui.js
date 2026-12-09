@@ -664,6 +664,9 @@ export class HorseDerbyController {
       this.hall.clearInput?.();
       this._lastTrendRenderKey = '';
       this._renderTrendViews();
+      if (this.trendModalSheetEl) {
+        this._drawTrendPolyline(this.trendModalSheetEl);
+      }
       requestAnimationFrame(() => {
         if (this.trendModalSheetEl) {
           this._drawTrendPolyline(this.trendModalSheetEl);

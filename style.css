@@ -1354,6 +1354,13 @@ body[data-derby="1"] .arcade-chat {
   right: 14px;
   z-index: 9;
 }
+body[data-derby="1"] .hall-voice {
+  top: auto;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 14px;
+  right: auto;
+  justify-items: start;
+}
 
 .derby-hud {
   position: absolute;
@@ -2498,7 +2505,7 @@ body[data-pinball="1"] .arcade-chat {
 /* 侧栏停靠式彩票店走势卡片（紧邻赛马实况视窗右侧） */
 .derby-trend-side {
   pointer-events: auto;
-  flex: 0 0 clamp(326px, 33vw, 418px);
+  flex: 0 0 clamp(300px, 32vw, 418px);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -2817,7 +2824,7 @@ body[data-pinball="1"] .arcade-chat {
 .derby-trend-modal {
   position: absolute;
   inset: 0;
-  z-index: 10;
+  z-index: 12;
   display: grid;
   place-items: center;
   padding: 14px;
@@ -2829,6 +2836,7 @@ body[data-pinball="1"] .arcade-chat {
 
 .dtm-card {
   width: min(980px, 100%);
+  height: min(760px, calc(100% - 8px));
   max-height: 100%;
   display: flex;
   flex-direction: column;
@@ -2905,10 +2913,11 @@ body[data-pinball="1"] .arcade-chat {
   font-size: 12px;
 }
 .dtm-body {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 220px;
   overflow: auto;
   padding: 0;
+  background: #fffaf0;
 }
 .dt-sheet-full .dt-table tbody td { height: 29px; font-size: 12px; }
 .dt-sheet-full .dt-col-round { width: 58px; }
